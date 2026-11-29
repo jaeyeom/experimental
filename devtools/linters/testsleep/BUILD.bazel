@@ -1,0 +1,58 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# gazelle:exclude testdata
+
+go_library(
+    name = "go_default_library",
+    srcs = ["analyzer.go"],
+    importpath = "github.com/jaeyeom/experimental/devtools/linters/testsleep",
+    visibility = ["//tools/lint:__pkg__"],
+    deps = [
+        "@org_golang_x_tools//go/analysis:go_default_library",
+        "@org_golang_x_tools//go/types/typeutil:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["analyzer_test.go"],
+    data = glob(["testdata/**"]) + [
+        "//devtools/linters/internal/analysistestenv:go_sdk_files",  # keep
+    ],
+    deps = [
+        ":go_default_library",
+        "//devtools/linters/internal/analysistestenv:go_default_library",
+        "@org_golang_x_tools//go/analysis/analysistest:go_default_library",
+    ],
+)
+
+# Fixture targets exist so check-bazel-src-files sees the testdata .go files.
+# analysistest loads them; these targets are not part of the analyzer build.
+go_test(
+    name = "a_fixture",
+    srcs = [
+        "testdata/src/a/a.go",  # keep
+        "testdata/src/a/allowed_test.go",  # keep
+        "testdata/src/a/banned_test.go",  # keep
+    ],
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+    deps = [":other_time_fixture"],  # keep
+)
+
+go_library(
+    name = "other_time_fixture",
+    srcs = ["testdata/src/example.com/other/time/time.go"],  # keep
+    importpath = "example.com/other/time",
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//tools/lint:__pkg__"],
+)

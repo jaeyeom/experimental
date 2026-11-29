@@ -77,6 +77,7 @@ type daemonTestHarness struct {
 
 	mu          sync.Mutex
 	seenReqBody []string
+	heartbeats  int // worker heartbeats the broker has finished serving
 }
 
 func setupDaemonTestHarness(t *testing.T) *daemonTestHarness {
@@ -165,6 +166,11 @@ func setupDaemonTestHarness(t *testing.T) *daemonTestHarness {
 			}
 		}
 		baseHandler.ServeHTTP(w, r)
+		if r.URL.Path == "/workers/heartbeat" {
+			h.mu.Lock()
+			h.heartbeats++
+			h.mu.Unlock()
+		}
 	})
 	h.server = httptest.NewServer(recordingHandler)
 	t.Cleanup(h.server.Close)
@@ -308,6 +314,27 @@ func (h *daemonTestHarness) waitForActiveWorkers(t *testing.T, want int) {
 	}
 	st := h.getPoolStatus(t)
 	t.Fatalf("timed out waiting for ActiveWorkers=%d, got %d (health=%s)", want, st.ActiveWorkers, st.PoolHealth)
+}
+
+// waitForHeartbeats waits until the broker has served n more worker
+// heartbeats. With n of 2, at least one was sent after the call, so the
+// broker has seen the daemon's current state.
+func (h *daemonTestHarness) waitForHeartbeats(t *testing.T, n int) {
+	t.Helper()
+	h.mu.Lock()
+	want := h.heartbeats + n
+	h.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		got := h.heartbeats
+		h.mu.Unlock()
+		if got >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d worker heartbeats", n)
 }
 
 func (h *daemonTestHarness) getPoolStatus(t *testing.T) protocol.PoolStatusResponse {
@@ -857,7 +884,7 @@ func TestDaemonQuotaPausedAndLocalPause(t *testing.T) {
 	startTestDaemon(t, d)
 
 	// While quota guard denies, broker sees 0 active accepting workers.
-	time.Sleep(150 * time.Millisecond)
+	h.waitForHeartbeats(t, 2)
 	if st := h.getPoolStatus(t); st.ActiveWorkers != 0 {
 		t.Fatalf("ActiveWorkers while quota denied = %d, want 0", st.ActiveWorkers)
 	}
@@ -872,7 +899,7 @@ func TestDaemonQuotaPausedAndLocalPause(t *testing.T) {
 	}
 	guard.SetAllow(true, "")
 
-	time.Sleep(150 * time.Millisecond)
+	h.waitForHeartbeats(t, 2)
 	if st := h.getPoolStatus(t); st.ActiveWorkers != 0 {
 		t.Fatalf("ActiveWorkers while locally paused = %d, want 0", st.ActiveWorkers)
 	}
@@ -893,7 +920,7 @@ func TestDaemonQuotaPausedAndLocalPause(t *testing.T) {
 		t.Fatalf("EnqueueJob() error = %v", err)
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	h.waitForHeartbeats(t, 2)
 	job, err := h.store.GetJob(context.Background(), enqueued.JobID)
 	if err != nil {
 		t.Fatalf("GetJob() error = %v", err)

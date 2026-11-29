@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -433,39 +434,42 @@ func TestRestoreBackup(t *testing.T) {
 }
 
 func TestListBackups(t *testing.T) {
+	// synctest's fake clock gives the backups different timestamps instantly.
 	t.Run("lists backups", func(t *testing.T) {
-		storageDir := t.TempDir()
-		backupDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			storageDir := t.TempDir()
+			backupDir := t.TempDir()
 
-		// Initialize storage
-		if err := Initialize(storageDir, true); err != nil {
-			t.Fatalf("Failed to initialize storage: %v", err)
-		}
+			// Initialize storage
+			if err := Initialize(storageDir, true); err != nil {
+				t.Fatalf("Failed to initialize storage: %v", err)
+			}
 
-		// Create test file
-		testFile := filepath.Join(storageDir, "repos", "test.json")
-		if err := os.WriteFile(testFile, []byte(`{}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+			// Create test file
+			testFile := filepath.Join(storageDir, "repos", "test.json")
+			if err := os.WriteFile(testFile, []byte(`{}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-		// Create multiple backups
-		_, err := CreateBackup(storageDir, backupDir, "", true, false, "first backup")
-		if err != nil {
-			t.Fatalf("CreateBackup failed: %v", err)
-		}
+			// Create multiple backups
+			_, err := CreateBackup(storageDir, backupDir, "", true, false, "first backup")
+			if err != nil {
+				t.Fatalf("CreateBackup failed: %v", err)
+			}
 
-		time.Sleep(time.Second) // Ensure different timestamps
+			time.Sleep(time.Second)
 
-		_, err = CreateBackup(storageDir, backupDir, "", true, true, "second backup")
-		if err != nil {
-			t.Fatalf("CreateBackup failed: %v", err)
-		}
+			_, err = CreateBackup(storageDir, backupDir, "", true, true, "second backup")
+			if err != nil {
+				t.Fatalf("CreateBackup failed: %v", err)
+			}
 
-		// List backups (should not error)
-		err = ListBackups(backupDir)
-		if err != nil {
-			t.Errorf("ListBackups failed: %v", err)
-		}
+			// List backups (should not error)
+			err = ListBackups(backupDir)
+			if err != nil {
+				t.Errorf("ListBackups failed: %v", err)
+			}
+		})
 	})
 
 	t.Run("handles empty backup directory", func(t *testing.T) {

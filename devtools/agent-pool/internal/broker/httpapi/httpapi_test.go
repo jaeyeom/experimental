@@ -51,6 +51,7 @@ const testCatalogJSON = `{
 type testEnv struct {
 	store  broker.Store
 	svc    *broker.Service
+	hub    *broker.EventHub
 	server *httptest.Server
 }
 
@@ -80,7 +81,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	return &testEnv{store: st, svc: svc, server: srv}
+	return &testEnv{store: st, svc: svc, hub: hub, server: srv}
 }
 
 func seedCatalog(t *testing.T, st broker.Store, repo string) {
@@ -323,7 +324,14 @@ func TestEndToEndRESTAndWorkerFlow(t *testing.T) {
 		pollDone <- decodeBody[protocol.JobResultResponse](t, resp)
 	}()
 
-	time.Sleep(50 * time.Millisecond)
+	// Complete only once the long-poll waits, so completion has to wake it.
+	deadline := time.Now().Add(5 * time.Second)
+	for !env.hub.Watching(disp.JobID) {
+		if time.Now().After(deadline) {
+			t.Fatal("long-poll never started waiting")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	// Worker completes job with valid deliverable.
 	compResp := doJSON(t, env.server, http.MethodPost, "/workers/jobs/"+lease.JobID+"/complete", workToken, protocol.CompleteJobRequest{

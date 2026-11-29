@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1040,46 +1041,52 @@ func TestCommentActionSequence(t *testing.T) {
 		}
 	})
 
+	// synctest's fake clock advances by exactly each sleep, instantly.
 	t.Run("Resolve then Archive", func(t *testing.T) {
-		comment := Comment{
-			ID:     GenerateCommentID(),
-			Status: StatusUnresolved,
-		}
+		synctest.Test(t, func(t *testing.T) {
+			comment := Comment{
+				ID:     GenerateCommentID(),
+				Status: StatusUnresolved,
+			}
 
-		comment.Resolve("Fixed")
-		firstResolvedAt := *comment.ResolvedAt
+			comment.Resolve("Fixed")
+			firstResolvedAt := *comment.ResolvedAt
 
-		time.Sleep(10 * time.Millisecond) // Ensure timestamp difference
+			time.Sleep(time.Second)
 
-		comment.Archive("Moving to archive")
-		if !comment.IsArchived() {
-			t.Error("Comment should be archived")
-		}
-		if !comment.ResolvedAt.After(firstResolvedAt) {
-			t.Error("Archive should update timestamp")
-		}
+			comment.Archive("Moving to archive")
+			if !comment.IsArchived() {
+				t.Error("Comment should be archived")
+			}
+			if !comment.ResolvedAt.After(firstResolvedAt) {
+				t.Error("Archive should update timestamp")
+			}
+		})
 	})
 
+	// synctest's fake clock advances by exactly each sleep, instantly.
 	t.Run("Multiple resolve calls update timestamp", func(t *testing.T) {
-		comment := Comment{
-			ID:     GenerateCommentID(),
-			Status: StatusUnresolved,
-		}
+		synctest.Test(t, func(t *testing.T) {
+			comment := Comment{
+				ID:     GenerateCommentID(),
+				Status: StatusUnresolved,
+			}
 
-		comment.Resolve("First fix")
-		firstTime := *comment.ResolvedAt
+			comment.Resolve("First fix")
+			firstTime := *comment.ResolvedAt
 
-		time.Sleep(10 * time.Millisecond)
+			time.Sleep(time.Second)
 
-		comment.Resolve("Second fix")
-		secondTime := *comment.ResolvedAt
+			comment.Resolve("Second fix")
+			secondTime := *comment.ResolvedAt
 
-		if !secondTime.After(firstTime) {
-			t.Error("Second resolve should have later timestamp")
-		}
-		if comment.ResolutionReason != "Second fix" {
-			t.Errorf("ResolutionReason = %q, want %q", comment.ResolutionReason, "Second fix")
-		}
+			if !secondTime.After(firstTime) {
+				t.Error("Second resolve should have later timestamp")
+			}
+			if comment.ResolutionReason != "Second fix" {
+				t.Errorf("ResolutionReason = %q, want %q", comment.ResolutionReason, "Second fix")
+			}
+		})
 	})
 }
 

@@ -155,6 +155,15 @@ func (h *EventHub) WatchJob(jobID string) <-chan struct{} {
 	return ch
 }
 
+// Watching reports whether a waiter is registered for jobID and not yet
+// notified.
+func (h *EventHub) Watching(jobID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.jobWaiters[jobID]
+	return ok
+}
+
 // WaitJob blocks until NotifyJob(jobID) is called or ctx is done. It returns
 // true if notified and false if ctx ended first.
 func (h *EventHub) WaitJob(ctx context.Context, jobID string) bool {

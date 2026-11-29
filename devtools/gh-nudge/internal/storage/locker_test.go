@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -41,39 +42,42 @@ func TestFileLockManagerWithLockRetry(t *testing.T) {
 		}
 	})
 
+	// synctest runs the work and the retry backoff on a fake clock.
 	t.Run("concurrent locks with retry succeed", func(t *testing.T) {
-		key := "test_concurrent_retry"
-		var successCount int32
-		var wg sync.WaitGroup
-		config := FileLockConfig{
-			MaxRetries:    10,
-			InitialDelay:  5 * time.Millisecond,
-			MaxDelay:      50 * time.Millisecond,
-			BackoffFactor: 1.5,
-		}
+		synctest.Test(t, func(t *testing.T) {
+			key := "test_concurrent_retry"
+			var successCount int32
+			var wg sync.WaitGroup
+			config := FileLockConfig{
+				MaxRetries:    10,
+				InitialDelay:  5 * time.Millisecond,
+				MaxDelay:      50 * time.Millisecond,
+				BackoffFactor: 1.5,
+			}
 
-		// Start 5 concurrent goroutines trying to acquire the same lock
-		for i := 0; i < 5; i++ {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				err := manager.WithLockRetry(key, config, func() error {
-					// Simulate some work
-					time.Sleep(10 * time.Millisecond)
-					atomic.AddInt32(&successCount, 1)
-					return nil
-				})
-				if err != nil {
-					t.Errorf("Goroutine %d failed to acquire lock: %v", id, err)
-				}
-			}(i)
-		}
+			// Start 5 concurrent goroutines trying to acquire the same lock
+			for i := 0; i < 5; i++ {
+				wg.Add(1)
+				go func(id int) {
+					defer wg.Done()
+					err := manager.WithLockRetry(key, config, func() error {
+						// Simulate some work
+						time.Sleep(10 * time.Millisecond)
+						atomic.AddInt32(&successCount, 1)
+						return nil
+					})
+					if err != nil {
+						t.Errorf("Goroutine %d failed to acquire lock: %v", id, err)
+					}
+				}(i)
+			}
 
-		wg.Wait()
+			wg.Wait()
 
-		if successCount != 5 {
-			t.Fatalf("Expected 5 successful operations, got %d", successCount)
-		}
+			if successCount != 5 {
+				t.Fatalf("Expected 5 successful operations, got %d", successCount)
+			}
+		})
 	})
 
 	t.Run("lock retry timeout after max attempts", func(t *testing.T) {
@@ -112,70 +116,73 @@ func TestFileLockManagerWithLockRetry(t *testing.T) {
 		}
 	})
 
+	// On synctest's fake clock the lock goes away at exactly 35ms.
 	t.Run("backoff delay increases correctly", func(t *testing.T) {
-		key := "test_backoff"
-		lockPath := filepath.Join(tempDir, key+".lock")
+		synctest.Test(t, func(t *testing.T) {
+			key := "test_backoff"
+			lockPath := filepath.Join(tempDir, key+".lock")
 
-		// Create a lock file
-		file, err := os.Create(lockPath)
-		if err != nil {
-			t.Fatalf("Failed to create lock file: %v", err)
-		}
-		file.Close()
+			// Create a lock file
+			file, err := os.Create(lockPath)
+			if err != nil {
+				t.Fatalf("Failed to create lock file: %v", err)
+			}
+			file.Close()
 
-		config := FileLockConfig{
-			MaxRetries:    5,
-			InitialDelay:  10 * time.Millisecond,
-			MaxDelay:      100 * time.Millisecond,
-			BackoffFactor: 2.0,
-		}
+			config := FileLockConfig{
+				MaxRetries:    5,
+				InitialDelay:  10 * time.Millisecond,
+				MaxDelay:      100 * time.Millisecond,
+				BackoffFactor: 2.0,
+			}
 
-		// Track the time when the lock is removed
-		var lockRemoved bool
-		var mu sync.Mutex
+			// Track the time when the lock is removed
+			var lockRemoved bool
+			var mu sync.Mutex
 
-		go func() {
-			// Remove the lock after a fixed time to allow measuring backoff
-			time.Sleep(35 * time.Millisecond)
+			go func() {
+				// Remove the lock after a fixed time to allow measuring backoff
+				time.Sleep(35 * time.Millisecond)
+				mu.Lock()
+				os.Remove(lockPath)
+				lockRemoved = true
+				mu.Unlock()
+			}()
+
+			startTime := time.Now()
+			err = manager.WithLockRetry(key, config, func() error {
+				return nil
+			})
+			elapsed := time.Since(startTime)
+
 			mu.Lock()
-			os.Remove(lockPath)
-			lockRemoved = true
+			wasRemoved := lockRemoved
 			mu.Unlock()
-		}()
 
-		startTime := time.Now()
-		err = manager.WithLockRetry(key, config, func() error {
-			return nil
+			if err != nil {
+				t.Fatalf("Failed to acquire lock: %v", err)
+			}
+
+			if !wasRemoved {
+				t.Fatal("Lock was not removed by goroutine")
+			}
+
+			// With initial delay 10ms, backoff 2.0, and ±25% jitter, we expect:
+			// Attempt 1: immediate fail
+			// Attempt 2: wait ~10ms (7.5-12.5ms with jitter)
+			// Attempt 3: wait ~20ms (15-25ms with jitter)
+			// Attempt 4: wait ~40ms (but lock removed at 35ms, so succeeds)
+			// Total wait should be at least 20ms (accounting for jitter reducing delays)
+			if elapsed < 20*time.Millisecond {
+				t.Fatalf("Expected at least 20ms elapsed, got %v", elapsed)
+			}
+			// Hang check only. CI scheduling can delay the 35ms unlock goroutine,
+			// which adds extra backoff sleeps (capped at MaxDelay). Do not treat
+			// that as a backoff-formula failure.
+			if elapsed > 2*time.Second {
+				t.Fatalf("Expected lock acquisition within 2s, got %v", elapsed)
+			}
 		})
-		elapsed := time.Since(startTime)
-
-		mu.Lock()
-		wasRemoved := lockRemoved
-		mu.Unlock()
-
-		if err != nil {
-			t.Fatalf("Failed to acquire lock: %v", err)
-		}
-
-		if !wasRemoved {
-			t.Fatal("Lock was not removed by goroutine")
-		}
-
-		// With initial delay 10ms, backoff 2.0, and ±25% jitter, we expect:
-		// Attempt 1: immediate fail
-		// Attempt 2: wait ~10ms (7.5-12.5ms with jitter)
-		// Attempt 3: wait ~20ms (15-25ms with jitter)
-		// Attempt 4: wait ~40ms (but lock removed at 35ms, so succeeds)
-		// Total wait should be at least 20ms (accounting for jitter reducing delays)
-		if elapsed < 20*time.Millisecond {
-			t.Fatalf("Expected at least 20ms elapsed, got %v", elapsed)
-		}
-		// Hang check only. CI scheduling can delay the 35ms unlock goroutine,
-		// which adds extra backoff sleeps (capped at MaxDelay). Do not treat
-		// that as a backoff-formula failure.
-		if elapsed > 2*time.Second {
-			t.Fatalf("Expected lock acquisition within 2s, got %v", elapsed)
-		}
 	})
 }
 

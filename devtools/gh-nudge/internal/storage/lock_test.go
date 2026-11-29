@@ -248,30 +248,19 @@ func TestLockManager_ConcurrentAccess(t *testing.T) {
 	lockPath2 := filepath.Join(tempDir, "lock2.lock")
 
 	done := make(chan error, 2)
-
-	// Goroutine 1: acquire lock1
-	go func() {
-		err := lm.AcquireLock(lockPath1)
+	var held sync.WaitGroup
+	held.Add(2)
+	acquireHoldRelease := func(path string) error {
+		err := lm.AcquireLock(path)
+		held.Done()
+		held.Wait() // both locks are held at the same time
 		if err != nil {
-			done <- err
-			return
+			return err
 		}
-		time.Sleep(100 * time.Millisecond)
-		err = lm.ReleaseLock(lockPath1)
-		done <- err
-	}()
-
-	// Goroutine 2: acquire lock2
-	go func() {
-		err := lm.AcquireLock(lockPath2)
-		if err != nil {
-			done <- err
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-		err = lm.ReleaseLock(lockPath2)
-		done <- err
-	}()
+		return lm.ReleaseLock(path)
+	}
+	go func() { done <- acquireHoldRelease(lockPath1) }()
+	go func() { done <- acquireHoldRelease(lockPath2) }()
 
 	// Wait for both goroutines to complete
 	for i := 0; i < 2; i++ {
@@ -447,8 +436,6 @@ func TestLockManager_StaleLockRaceCondition(t *testing.T) {
 			manager := NewLockManager()
 			if err := manager.AcquireLock(lockPath); err == nil {
 				atomic.AddInt32(&initialSuccessCount, 1)
-				// Hold lock very briefly to prevent immediate re-acquisition
-				time.Sleep(1 * time.Millisecond)
 				if err := manager.ReleaseLock(lockPath); err != nil {
 					// Don't fail the test here as this could be a race condition
 					// where another goroutine cleaned up the lock file

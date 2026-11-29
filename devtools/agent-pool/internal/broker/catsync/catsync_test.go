@@ -449,8 +449,6 @@ func TestSyncOnceAndRun(t *testing.T) {
 		defer close(done)
 		syncer.Run(ctx, 20*time.Millisecond)
 	}()
-
-	time.Sleep(50 * time.Millisecond)
 	cancel()
 
 	select {
