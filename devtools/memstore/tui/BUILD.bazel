@@ -4,6 +4,9 @@ go_library(
     name = "go_default_library",
     srcs = [
         "backend.go",
+        "browse_detail.go",
+        "browse_keys.go",
+        "browse_view.go",
         "keys.go",
         "model.go",
         "styles.go",
@@ -26,6 +29,7 @@ go_test(
     name = "go_default_test",
     size = "small",
     srcs = [
+        "browse_test.go",
         "model_test.go",
         "triage_test.go",
     ],

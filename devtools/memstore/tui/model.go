@@ -43,6 +43,7 @@ type Model struct {
 	height       int
 	pendingCount int
 	triage       *triageTab
+	browse       *browseTab
 	err          error
 }
 
@@ -56,14 +57,19 @@ func NewModel(backend Backend, opts Options) Model {
 	m := Model{
 		backend: backend, opts: opts, keys: newKeyMap(), styles: st,
 		tab: tab, width: 80, height: 24, pendingCount: -1,
-		triage: newTriageTab(backend, opts, st),
+		triage: newTriageTab(backend, opts, st), browse: newBrowseTab(backend, opts, st),
 	}
 	m.triage.resize(m.width, m.height)
+	m.browse.resize(m.width, m.height)
 	return m
 }
 
-// Init loads the pending triage items.
+// Init loads the pending triage items, and the approved data when starting on
+// the Browse tab.
 func (m Model) Init() tea.Cmd {
+	if m.tab == TabBrowse {
+		return tea.Batch(m.triage.load(), m.browse.load())
+	}
 	return m.triage.load()
 }
 
@@ -73,12 +79,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.triage.resize(m.width, m.height)
+		m.browse.resize(m.width, m.height)
 	case triageLoadedMsg, triageActionMsg, existingMsg:
 		cmd := m.triage.update(msg)
 		if l, ok := msg.(triageLoadedMsg); ok && l.err == nil && l.status == memstore.TriageStatusPending && m.opts.Vault == "" {
 			m.pendingCount = len(l.items)
 		}
 		return m, cmd
+	case browseLoadedMsg, searchMsg, entityDetailMsg:
+		return m, m.browse.update(msg)
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -86,8 +95,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.tab == TabTriage && !m.showHelp && m.triage.filtering {
-		return m, m.triage.update(msg)
+	if !m.showHelp && m.inTextInput() {
+		return m, m.activeTabUpdate(msg)
 	}
 	switch {
 	case key.Matches(msg, m.keys.Quit):
@@ -95,13 +104,36 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Help):
 		m.showHelp = !m.showHelp
 	case key.Matches(msg, m.keys.Tab1):
-		m.tab = TabTriage
+		return m.switchTab(TabTriage)
 	case key.Matches(msg, m.keys.Tab2):
-		m.tab = TabBrowse
+		return m.switchTab(TabBrowse)
 	case key.Matches(msg, m.keys.Next):
-		m.tab = (m.tab + 1) % numTabs
-	case m.tab == TabTriage && !m.showHelp:
-		return m, m.triage.update(msg)
+		return m.switchTab((m.tab + 1) % numTabs)
+	case !m.showHelp:
+		return m, m.activeTabUpdate(msg)
+	}
+	return m, nil
+}
+
+// inTextInput reports whether the active tab is capturing typed text.
+func (m Model) inTextInput() bool {
+	return (m.tab == TabTriage && m.triage.filtering) || (m.tab == TabBrowse && m.browse.typing)
+}
+
+func (m Model) activeTabUpdate(msg tea.Msg) tea.Cmd {
+	if m.tab == TabTriage {
+		return m.triage.update(msg)
+	}
+	return m.browse.update(msg)
+}
+
+// switchTab activates t. Entering the Browse tab reloads approved data so items
+// approved on the Triage tab show up immediately.
+func (m Model) switchTab(t Tab) (tea.Model, tea.Cmd) {
+	entering := t == TabBrowse && m.tab != TabBrowse
+	m.tab = t
+	if entering {
+		return m, m.browse.load()
 	}
 	return m, nil
 }
@@ -142,24 +174,15 @@ func (m Model) renderBody() string {
 	if m.tab == TabTriage {
 		return m.triage.render(m.width, m.height)
 	}
-	titles := [2]string{"Entities", "Detail"}
-	if m.width < narrowWidth {
-		w := max(m.width-4, 1)
-		return lipgloss.JoinVertical(lipgloss.Left,
-			m.styles.pane.Width(w).Render(titles[0]),
-			m.styles.pane.Width(w).Render(titles[1]))
-	}
-	left := max(m.width/3-2, 1)
-	right := max(m.width-left-6, 1)
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		m.styles.pane.Width(left).Render(titles[0]),
-		m.styles.pane.Width(right).Render(titles[1]))
+	return m.browse.render(m.width, m.height)
 }
 
 func (m Model) renderHelp() string {
 	bindings := m.keys.all()
 	if m.tab == TabTriage {
 		bindings = append(bindings, m.triage.keys.all()...)
+	} else {
+		bindings = append(bindings, m.browse.keys.all()...)
 	}
 	lines := make([]string, 0, len(bindings))
 	for _, b := range bindings {
@@ -180,6 +203,9 @@ func (m Model) renderStatus() string {
 		if m.triage.toast != "" {
 			return m.styles.status.Render(m.triage.toast)
 		}
+	}
+	if m.tab == TabBrowse && m.browse.err != nil {
+		return m.styles.err.Render("error: " + m.browse.err.Error())
 	}
 	return m.styles.status.Render("? help  q quit")
 }
