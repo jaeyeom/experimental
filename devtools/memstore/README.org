@@ -172,6 +172,7 @@ on an ambiguous entity resolution.
 | ~profile check <name> [--json]~                                                                 | Inspect a profile's vaults, compartments, sensitivity, caps    |
 | ~entity put <kind> <slug> --vault V --title T [--alias A]... [--compartment C] [--sensitivity S]~ | Create or update an entity                                   |
 | ~entity get <ref> [--vault V] [--json]~                                                         | Read an entity and its permitted facts, notes, and links       |
+| ~entity list [--vault V] [--kind K] [--compartment C] [--pinned] [--query Q] [--limit N] [--json]~ | List permitted entities with fact, note, and event counts     |
 | ~resolve <query> [--json]~                                                                      | Resolve an entity by ID, alias, slug, or prefix                |
 | ~fact set <entity> <key> <value> --vault V [--valid-until D] [--compartment C] [--sensitivity S]~ | Set a structured fact (superseding prior active value)         |
 | ~fact list <entity> [--vault V] [--key K] [--include-expired] [--include-superseded]~           | List permitted facts                                           |
@@ -184,14 +185,48 @@ on an ambiguous entity resolution.
 | ~import-aside --src <dir> --vault V [--rules <file>] [--dry-run]~                               | Import an Aside Markdown directory into store/triage           |
 | ~sync-check --profile P --dir <dir> [--stage]~                                                  | Detect external Markdown edits and optionally stage to triage  |
 | ~triage list [--status pending\|approved\|rejected\|all] [--vault V]~                           | List triage inbox items                                        |
-| ~triage approve <id> [--vault V] [--compartment C] [--sensitivity S]~                           | Approve and apply a triage item                                |
+| ~triage approve <id> [--vault V] [--target-vault V] [--compartment C] [--sensitivity S]~        | Approve and apply a triage item                                |
 | ~triage reject <id> [--vault V]~                                                                | Reject a triage item                                           |
+| ~ui [--tab triage\|browse] [--vault V]~, ~browse~, ~triage ui~                                  | Interactive terminal UI (see [[*Interactive UI]])                |
 | ~routine list \| status \| run <id> \| tick \| runs <id> \| state \| launchd-plist~             | Manage and execute deterministic TOML routines                 |
 | ~sync push \| pull (--inbox-dir <dir> \| --inbox-url <url>)~                                    | Push envelopes to or pull/ack from a scoped inbox              |
 | ~serve http --listen 127.0.0.1:8787 --profile P [--inbox-dir <dir>]~                            | Start profile-scoped HTTP API server                           |
 | ~age --vault V [--retention-days N] [--dry-run] [--drop]~                                       | (admin) Expire TTL facts, compact old events, prune logs       |
 | ~backup --vault V --out <path> [--encrypt-cmd CMD] [--require-encrypted]~                       | (admin) Create consistent 0600 snapshot (optionally encrypted) |
 | ~log --vault V [--caller C] [--entity E] [--since D] [--limit N]~                               | Query content-free access audit log                            |
+
+* Interactive UI
+
+~memstore ui~ opens a two-tab terminal UI for humans. ~memstore browse~
+and ~memstore triage ui~ are shortcuts that open the Browse and Triage
+tabs respectively; ~--tab triage|browse~ selects the initial tab of
+~ui~. The UI only shows what the active profile may read, and approvals
+go through the same policy checks as the CLI. Agents should keep using
+the non-interactive ~--json~ subcommands.
+
+** Keybindings
+
+| Key                      | Action                                                     |
+|--------------------------+------------------------------------------------------------|
+| ~1~ / ~2~ / ~tab~        | Switch to Triage / Browse / next tab                       |
+| ~j~ ~k~ ~g~ ~G~          | Move down, up, to top, to bottom (arrow keys work too)     |
+| ~J~ ~K~ ~pgdn~ ~pgup~    | Scroll the preview or detail pane                          |
+| ~v~ ~c~ ~s~              | Triage: cycle target vault, compartment, sensitivity       |
+| ~Space~                  | Triage: toggle selection of the current item               |
+| ~V~                      | Triage: select all visible pending items                   |
+| ~a~ ~r~                  | Triage: approve or reject the selection (or current item)  |
+| ~p~ ~A~ ~R~ ~0~ ~f~      | Triage: show pending, approved, rejected, all; cycle       |
+| ~/~                      | Triage: filter list; Browse: search (~enter~ runs)         |
+| ~e~ ~d~                  | Browse: entities view, episodic events view               |
+| ~t~ ~w~ ~R~              | Browse: cycle kind filter, vault filter; refresh           |
+| ~enter~                  | Browse: open the selected search hit                       |
+| ~?~                      | Toggle help                                                |
+| ~q~ / ~ctrl+c~           | Quit                                                       |
+
+Reclassifying with ~v~, ~c~, ~s~ is an unsaved override until the item
+is approved; ~--target-vault~ on the CLI is the equivalent. Layouts are
+covered by golden snapshots in ~tui/testdata~; regenerate them with
+~go test ./devtools/memstore/tui -run TestGolden -update~.
 
 * Standard CLI protocol
 

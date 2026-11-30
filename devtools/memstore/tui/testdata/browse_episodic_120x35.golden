@@ -1,0 +1,35 @@
+profile admin  vaults personal,work
+ [1] Triage  [2] Browse
+╭──────────────────────────────────────╮╭────────────────────────────────────────────────────────────────────────────╮
+│ episodic  vault:all kind:all  1 show ││ Event evt_0001                                                             │
+│ >2026-06-01 chat person:ada Reviewed ││ When: 2026-06-01 12:00                                                     │
+│                                      ││ Vault: work  [engineering/normal]                                          │
+│                                      ││ Channel: chat                                                              │
+│                                      ││ Source ref:                                                                │
+│                                      ││ Entity: person:ada                                                         │
+│                                      ││                                                                            │
+│                                      ││ Reviewed engine design                                                     │
+│                                      ││                                                                            │
+│                                      ││ Walked through the analytical engine plan.                                 │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+╰──────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────╯
+? help  q quit

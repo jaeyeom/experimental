@@ -1,0 +1,24 @@
+profile admin  vaults personal,work
+ [1] Triage  [2] Browse
+╭────────────────────────────────────────────────────────────────────────────╮
+│ search  vault:all  /ada  1 hits                                            │
+│ >work entity person:ada Ada Lovelace Analytical engine pioneer             │
+│                                                                            │
+│                                                                            │
+│                                                                            │
+│                                                                            │
+│                                                                            │
+│                                                                            │
+╰────────────────────────────────────────────────────────────────────────────╯
+╭────────────────────────────────────────────────────────────────────────────╮
+│ Ada Lovelace                                                               │
+│ ID: person:ada                                                             │
+│ Vault: work  [engineering/normal]                                          │
+│ Aliases: Countess                                                          │
+│ Pinned L1: true                                                            │
+│                                                                            │
+│ Analytical engine pioneer                                                  │
+│                                                                            │
+│ Facts                                                                      │
+╰────────────────────────────────────────────────────────────────────────────╯
+? help  q quit

@@ -1,0 +1,35 @@
+profile admin  vaults personal,work
+ [1] Triage  [2] Browse
+╭──────────────────────────────────────╮╭────────────────────────────────────────────────────────────────────────────╮
+│ entities  vault:all kind:all  1 show ││ Ada Lovelace                                                               │
+│ >*person:ada Ada Lovelace [work:engi ││ ID: person:ada                                                             │
+│                                      ││ Vault: work  [engineering/normal]                                          │
+│                                      ││ Aliases: Countess                                                          │
+│                                      ││ Pinned L1: true                                                            │
+│                                      ││                                                                            │
+│                                      ││ Analytical engine pioneer                                                  │
+│                                      ││                                                                            │
+│                                      ││ Facts                                                                      │
+│                                      ││   role = "Tech Lead" [engineering/normal] src manual                       │
+│                                      ││                                                                            │
+│                                      ││ Note blocks                                                                │
+│                                      ││   0. Bio [engineering/normal]                                              │
+│                                      ││     Writes analytical algorithms.                                          │
+│                                      ││                                                                            │
+│                                      ││ Recent events                                                              │
+│                                      ││   2026-06-01 [chat] Reviewed engine design                                 │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+╰──────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────╯
+? help  q quit

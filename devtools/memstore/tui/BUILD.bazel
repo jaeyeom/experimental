@@ -30,9 +30,11 @@ go_test(
     size = "small",
     srcs = [
         "browse_test.go",
+        "golden_test.go",
         "model_test.go",
         "triage_test.go",
     ],
+    data = glob(["testdata/*.golden"]),
     embed = [":go_default_library"],
     deps = [
         "//devtools/memstore:go_default_library",

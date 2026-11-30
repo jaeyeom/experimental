@@ -1,0 +1,35 @@
+profile admin  vaults personal,work
+ [1] Triage (3)  [2] Browse
+╭──────────────────────────────────────╮╭────────────────────────────────────────────────────────────────────────────╮
+│ pending  /  3 shown, 1 selected      ││ ID: tri_0001                                                               │
+│ >[x] tri_0001 [work:general/normal]  ││ Source: aside_import                                                       │
+│  [ ] tri_0002 [work:engineering/norm ││ Created: 2026-06-01 12:00                                                  │
+│  [ ] tri_0003 [personal:general/norm ││ Status: pending                                                            │
+│                                      ││ Target: work / general / normal                                            │
+│                                      ││                                                                            │
+│                                      ││ Entity                                                                     │
+│                                      ││   kind: person                                                             │
+│                                      ││   slug: carol                                                              │
+│                                      ││   title: Carol                                                             │
+│                                      ││   aliases: C                                                               │
+│                                      ││   pinned L1: false                                                         │
+│                                      ││   summary: new hire                                                        │
+│                                      ││                                                                            │
+│                                      ││ Facts                                                                      │
+│                                      ││   email = "c@x" (string)                                                   │
+│                                      ││                                                                            │
+│                                      ││ Note blocks                                                                │
+│                                      ││   1. Intro                                                                 │
+│                                      ││     hello body                                                             │
+│                                      ││                                                                            │
+│                                      ││ Episodic events                                                            │
+│                                      ││   2026-06-01 12:00 [mail] met Carol                                        │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+│                                      ││                                                                            │
+╰──────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────╯
+? help  q quit

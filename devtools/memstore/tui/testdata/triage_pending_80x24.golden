@@ -1,0 +1,24 @@
+profile admin  vaults personal,work
+ [1] Triage (3)  [2] Browse
+╭────────────────────────────────────────────────────────────────────────────╮
+│ pending  /  3 shown, 1 selected                                            │
+│ >[x] tri_0001 [work:general/normal] - aside_import                         │
+│  [ ] tri_0002 [work:engineering/normal] - md_external_edit                 │
+│  [ ] tri_0003 [personal:general/normal] - aside_import                     │
+│                                                                            │
+│                                                                            │
+│                                                                            │
+│                                                                            │
+╰────────────────────────────────────────────────────────────────────────────╯
+╭────────────────────────────────────────────────────────────────────────────╮
+│ ID: tri_0001                                                               │
+│ Source: aside_import                                                       │
+│ Created: 2026-06-01 12:00                                                  │
+│ Status: pending                                                            │
+│ Target: work / general / normal                                            │
+│                                                                            │
+│ Entity                                                                     │
+│   kind: person                                                             │
+│   slug: carol                                                              │
+╰────────────────────────────────────────────────────────────────────────────╯
+? help  q quit
