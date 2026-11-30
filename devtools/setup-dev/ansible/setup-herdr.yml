@@ -89,6 +89,131 @@
       environment:
         PATH: "{{ ansible_facts['env']['HOME'] }}/.local/bin:{{ ansible_facts['env']['PATH'] }}"
 
+    # Local overrides replace the bundled and remote manifest completely, so
+    # the file carries every agy rule. It shadows cached remote manifests;
+    # delete this task and the file once herdrdev/herdr#6141 is fixed upstream.
+    - name: Ensure the herdr agent-detection directory exists
+      ansible.builtin.file:
+        path: "{{ herdr_config_dir }}/agent-detection"
+        state: directory
+        mode: '0755'
+
+    - name: Install the local agy detection manifest override
+      ansible.builtin.copy:
+        dest: "{{ herdr_config_dir }}/agent-detection/agy.toml"
+        mode: '0644'
+        content: |
+          id = "agy"
+          version = "2026.11.28.1"
+          min_engine_version = 1
+          updated_at = "2026-11-28T00:00:00Z"
+          aliases = ["antigravity", "antigravity-cli"]
+
+          # Local override for upstream antigravity.toml (2026.10.05.1). It shadows
+          # cached remote manifests; remove it once herdrdev/herdr#6141 is fixed upstream.
+          #
+          # Widens dialog and footer rules from bottom_non_empty_lines(2) to
+          # bottom_non_empty_lines(5) so a 2-line custom statusLine (e.g. agy-powerline,
+          # with or without an "esc to cancel" line above it) does not push dialog hint
+          # rows out of the detection window (herdrdev/herdr#6141, #5548).
+          # Also covers compact agy 1.5.x permission dialogs that omit "tab Amend"
+          # (create/edit file: "f full diff"; file access: "↑/↓ Navigate" only).
+
+          [[rules]]
+          id = "permission_prompt"
+          state = "blocked"
+          priority = 300
+          region = "bottom_non_empty_lines(5)"
+          visible_blocker = true
+          contains = ["navigate", "tab amend"]
+
+          [[rules]]
+          id = "question_prompt"
+          state = "blocked"
+          priority = 290
+          region = "bottom_non_empty_lines(5)"
+          visible_blocker = true
+          contains = ["navigate", "esc skip"]
+
+          [[rules]]
+          id = "trust_prompt"
+          state = "blocked"
+          priority = 280
+          region = "bottom_non_empty_lines(10)"
+          visible_blocker = true
+          contains = ["do you trust the contents of this project?", "yes, i trust this folder", "enter confirm"]
+
+          # Compact agy 1.5.x permission dialogs (create/edit file, file access) that
+          # omit "tab Amend" (herdrdev/herdr#6141). Excludes the idle slash-command menu
+          # ("tab complete").
+          [[rules]]
+          id = "dialog_navigate_footer"
+          state = "blocked"
+          priority = 275
+          region = "bottom_non_empty_lines(5)"
+          visible_blocker = true
+          contains = ["navigate"]
+          any = [
+            { contains = ["esc to cancel"] },
+            { contains = ["full diff"] },
+          ]
+          not = [
+            { contains = ["tab complete"] },
+          ]
+
+          # File-access permission dialogs when a custom statusLine hides "esc to cancel"
+          # and the hint row only shows "↑/↓ Navigate".
+          [[rules]]
+          id = "file_access_prompt"
+          state = "blocked"
+          priority = 274
+          region = "bottom_non_empty_lines(10)"
+          visible_blocker = true
+          contains = ["allow access to this file?", "↑/↓ navigate"]
+          not = [
+            { contains = ["tab complete"] },
+          ]
+
+          # Pre-1.1.28 permission dialog.
+          [[rules]]
+          id = "legacy_permission_prompt"
+          state = "blocked"
+          priority = 270
+          region = "whole_recent"
+          visible_blocker = true
+          contains = ["requesting permission for:"]
+          any = [
+            { contains = ["do you want to proceed?"] },
+            { contains = ["tab amend", "edit command"] },
+          ]
+
+          [[rules]]
+          id = "esc_cancel_footer_working"
+          state = "working"
+          priority = 110
+          region = "bottom_non_empty_lines(5)"
+          visible_working = true
+          regex = ['(?m)^\s*─{3,}\s*esc to cancel\b']
+
+          [[rules]]
+          id = "spinner_working"
+          state = "working"
+          priority = 100
+          region = "bottom_non_empty_lines(12)"
+          visible_working = true
+          line_regex = ['^\s*[\u2801-\u28FF]+\s+\S']
+      register: herdr_agy_manifest
+
+    # A missing server is the normal case on a fresh machine, so failures here
+    # are not fatal.
+    - name: Reload agent manifests in a running herdr server
+      ansible.builtin.command: herdr server reload-agent-manifests
+      changed_when: false
+      failed_when: false
+      when: herdr_agy_manifest is changed
+      environment:
+        PATH: "{{ ansible_facts['env']['HOME'] }}/.local/bin:{{ ansible_facts['env']['PATH'] }}"
+
     # strip_empty_ends would drop the trailing newline and make the installed
     # file differ from `herdr --skill`. No banner: skill frontmatter must stay
     # first, and the file must match the command output byte for byte.
