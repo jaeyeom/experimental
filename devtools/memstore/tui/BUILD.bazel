@@ -7,12 +7,16 @@ go_library(
         "keys.go",
         "model.go",
         "styles.go",
+        "triage_detail.go",
+        "triage_keys.go",
+        "triage_view.go",
     ],
     importpath = "github.com/jaeyeom/experimental/devtools/memstore/tui",
     visibility = ["//visibility:public"],
     deps = [
         "//devtools/memstore:go_default_library",
         "@com_github_charmbracelet_bubbles//key:go_default_library",
+        "@com_github_charmbracelet_bubbles//viewport:go_default_library",
         "@com_github_charmbracelet_bubbletea//:go_default_library",
         "@com_github_charmbracelet_lipgloss//:go_default_library",
     ],
@@ -21,7 +25,10 @@ go_library(
 go_test(
     name = "go_default_test",
     size = "small",
-    srcs = ["model_test.go"],
+    srcs = [
+        "model_test.go",
+        "triage_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//devtools/memstore:go_default_library",

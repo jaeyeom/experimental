@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -43,6 +42,7 @@ type Model struct {
 	width        int
 	height       int
 	pendingCount int
+	triage       *triageTab
 	err          error
 }
 
@@ -52,25 +52,19 @@ func NewModel(backend Backend, opts Options) Model {
 	if tab < 0 || tab >= numTabs {
 		tab = TabTriage
 	}
-	return Model{
-		backend: backend, opts: opts, keys: newKeyMap(), styles: newStyles(),
+	st := newStyles()
+	m := Model{
+		backend: backend, opts: opts, keys: newKeyMap(), styles: st,
 		tab: tab, width: 80, height: 24, pendingCount: -1,
+		triage: newTriageTab(backend, opts, st),
 	}
+	m.triage.resize(m.width, m.height)
+	return m
 }
 
-type pendingCountMsg struct {
-	n   int
-	err error
-}
-
-// Init loads the pending triage count.
+// Init loads the pending triage items.
 func (m Model) Init() tea.Cmd {
-	return func() tea.Msg {
-		items, err := m.backend.ListTriage(context.Background(), memstore.TriageFilter{
-			Vault: m.opts.Vault, Status: memstore.TriageStatusPending,
-		})
-		return pendingCountMsg{n: len(items), err: err}
-	}
+	return m.triage.load()
 }
 
 // Update handles messages.
@@ -78,12 +72,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-	case pendingCountMsg:
-		if msg.err != nil {
-			m.err = msg.err
-		} else {
-			m.pendingCount = msg.n
+		m.triage.resize(m.width, m.height)
+	case triageLoadedMsg, triageActionMsg, existingMsg:
+		cmd := m.triage.update(msg)
+		if l, ok := msg.(triageLoadedMsg); ok && l.err == nil && l.status == memstore.TriageStatusPending && m.opts.Vault == "" {
+			m.pendingCount = len(l.items)
 		}
+		return m, cmd
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -91,6 +86,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.tab == TabTriage && !m.showHelp && m.triage.filtering {
+		return m, m.triage.update(msg)
+	}
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
@@ -102,6 +100,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.tab = TabBrowse
 	case key.Matches(msg, m.keys.Next):
 		m.tab = (m.tab + 1) % numTabs
+	case m.tab == TabTriage && !m.showHelp:
+		return m, m.triage.update(msg)
 	}
 	return m, nil
 }
@@ -139,10 +139,10 @@ func (m Model) renderBody() string {
 	if m.showHelp {
 		return m.renderHelp()
 	}
-	titles := [numTabs][2]string{
-		TabTriage: {"Items", "Preview"},
-		TabBrowse: {"Entities", "Detail"},
-	}[m.tab]
+	if m.tab == TabTriage {
+		return m.triage.render(m.width, m.height)
+	}
+	titles := [2]string{"Entities", "Detail"}
 	if m.width < narrowWidth {
 		w := max(m.width-4, 1)
 		return lipgloss.JoinVertical(lipgloss.Left,
@@ -157,8 +157,12 @@ func (m Model) renderBody() string {
 }
 
 func (m Model) renderHelp() string {
-	lines := make([]string, 0, len(m.keys.all()))
-	for _, b := range m.keys.all() {
+	bindings := m.keys.all()
+	if m.tab == TabTriage {
+		bindings = append(bindings, m.triage.keys.all()...)
+	}
+	lines := make([]string, 0, len(bindings))
+	for _, b := range bindings {
 		h := b.Help()
 		lines = append(lines, fmt.Sprintf("%-6s %s", h.Key, h.Desc))
 	}
@@ -168,6 +172,14 @@ func (m Model) renderHelp() string {
 func (m Model) renderStatus() string {
 	if m.err != nil {
 		return m.styles.err.Render("error: " + m.err.Error())
+	}
+	if m.tab == TabTriage {
+		if m.triage.err != nil {
+			return m.styles.err.Render("error: " + m.triage.err.Error())
+		}
+		if m.triage.toast != "" {
+			return m.styles.status.Render(m.triage.toast)
+		}
 	}
 	return m.styles.status.Render("? help  q quit")
 }
