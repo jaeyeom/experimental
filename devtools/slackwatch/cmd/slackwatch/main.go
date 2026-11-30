@@ -128,7 +128,7 @@ Commands:
   slackwatch outbox cancel <id> [reason | --reason S]
                       withdraw a draft, or close a mismatch record or a
                       posted record whose message is gone
-  slackwatch outbox retry <id>
+  slackwatch outbox retry <id> [--force]
                       post a failed direct record once after the checks,
                       or return a handoff record to awaiting-handoff
   slackwatch outbox repair [--channel <id>=<D…> ...]

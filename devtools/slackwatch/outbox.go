@@ -127,10 +127,13 @@ type OutboxRecord struct {
 	Supersedes int64 `json:"supersedes,omitempty"`
 	// SupersededBy is the outbox id that replaced this one. It is not
 	// stored; show fills it in. 0 means none.
-	SupersededBy  int64     `json:"supersededBy,omitempty"`
-	SchemaVersion int       `json:"schemaVersion"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	SupersededBy int64 `json:"supersededBy,omitempty"`
+	// DuplicatedBy lists newer items to the same destination with the
+	// same text. It is not stored; show fills it in.
+	DuplicatedBy  []OutboxDup `json:"duplicatedBy,omitempty"`
+	SchemaVersion int         `json:"schemaVersion"`
+	CreatedAt     time.Time   `json:"createdAt"`
+	UpdatedAt     time.Time   `json:"updatedAt"`
 }
 
 // OutboxCounts are the outbox records waiting on someone.
@@ -1402,7 +1405,14 @@ func (o *Outbox) autoRetry(ctx context.Context, r OutboxRecord) error {
 		return nil
 	}
 	o.logger().Info("slackwatch outbox: retrying after a new post pick", "outbox", r.ID, "decide", r.DecideID)
-	if _, err := o.Retry(ctx, r.ID); err != nil {
+	if _, err := o.Retry(ctx, r.ID, false); err != nil {
+		var dup *DuplicateError
+		if errors.As(err, &dup) {
+			reason := "not retried: " + dup.Error()
+			if _, merr := o.Store.moveOutbox(r.ID, []string{r.State}, outboxUpdate{state: r.State, reason: &reason}, o.Now()); merr != nil {
+				return merr
+			}
+		}
 		o.logger().Warn("slackwatch outbox: automatic retry", "outbox", r.ID, "error", err)
 	}
 	return nil
@@ -2096,7 +2106,9 @@ func postFailureNotice(r OutboxRecord, reason string) string {
 // Retry resumes a failed record. Direct mode posts once after the
 // acceptance checks and a search for a post that already landed.
 // Handoff mode returns the record to awaiting-handoff.
-func (o *Outbox) Retry(ctx context.Context, id int64) (OutboxRecord, error) {
+// A newer item to the same destination with the same or a similar text
+// refuses the retry unless force is set.
+func (o *Outbox) Retry(ctx context.Context, id int64, force bool) (OutboxRecord, error) {
 	r, err := o.Store.GetOutbox(id)
 	if err != nil {
 		return OutboxRecord{}, err
@@ -2113,6 +2125,11 @@ func (o *Outbox) Retry(ctx context.Context, id int64) (OutboxRecord, error) {
 		}
 	default:
 		return OutboxRecord{}, fmt.Errorf("outbox %d is %s, not %s", id, r.State, OutboxFailed)
+	}
+	if !force {
+		if err := o.Store.checkNewerDuplicates(r); err != nil {
+			return OutboxRecord{}, err
+		}
 	}
 	cfg, err := o.config()
 	if err != nil {
@@ -2931,6 +2948,102 @@ func (s *Store) SupersededBy(id int64) (int64, error) {
 	return by, nil
 }
 
+// OutboxDup is a newer outbox item to the same destination whose text
+// is the same as, or close to, another item's.
+type OutboxDup struct {
+	ID    int64  `json:"id"`
+	State string `json:"state"`
+	// Similar is true when the text differs but is close (an edit).
+	Similar bool `json:"similar,omitempty"`
+}
+
+// DuplicateError refuses a retry because newer items to the same
+// destination carry the same or a similar text.
+type DuplicateError struct {
+	ID   int64
+	Dups []OutboxDup
+}
+
+func (e *DuplicateError) Error() string {
+	parts := make([]string, len(e.Dups))
+	for i, d := range e.Dups {
+		kind := "same text as"
+		if d.Similar {
+			kind = "similar text to"
+		}
+		parts[i] = fmt.Sprintf("%s outbox %d (%s)", kind, d.ID, d.State)
+	}
+	return fmt.Sprintf("outbox %d: %s; use --force to retry anyway", e.ID, strings.Join(parts, ", "))
+}
+
+// similarRatio is the least normalized edit similarity (1 is equal)
+// for two texts to count as an edit of the same message.
+const similarRatio = 0.8
+
+// newerDuplicates returns the items created after r to the same
+// destination, still headed to the destination or already posted, with
+// the same or similar normalized text. With exactOnly, similar ones
+// are left out.
+func (s *Store) newerDuplicates(r OutboxRecord, exactOnly bool) ([]OutboxDup, error) {
+	newer, err := s.listOutbox(`id > ? AND channel = ? AND thread_ts = ? AND state IN (?, ?, ?, ?, ?)`,
+		r.ID, r.Channel, r.ThreadTS, OutboxPending, OutboxApproved, OutboxPosting, OutboxAwaitingHandoff, OutboxPosted)
+	if err != nil {
+		return nil, err
+	}
+	stored := NormalizeStored(r.Text)
+	var out []OutboxDup
+	for _, n := range newer {
+		other := NormalizeStored(n.Text)
+		switch {
+		case other == stored:
+			out = append(out, OutboxDup{ID: n.ID, State: n.State})
+		case !exactOnly && editSimilarity(stored, other) >= similarRatio:
+			out = append(out, OutboxDup{ID: n.ID, State: n.State, Similar: true})
+		}
+	}
+	return out, nil
+}
+
+// checkNewerDuplicates returns a *DuplicateError when a newer item
+// duplicates r. Similar matches refuse too; the error says so.
+func (s *Store) checkNewerDuplicates(r OutboxRecord) error {
+	dups, err := s.newerDuplicates(r, false)
+	if err != nil {
+		return err
+	}
+	if len(dups) == 0 {
+		return nil
+	}
+	return &DuplicateError{ID: r.ID, Dups: dups}
+}
+
+// editSimilarity is 1 minus the Levenshtein distance over the longer
+// length, in runes. Two empty texts are equal.
+func editSimilarity(a, b string) float64 {
+	ra, rb := []rune(a), []rune(b)
+	longest := max(len(ra), len(rb))
+	if longest == 0 {
+		return 1
+	}
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return 1 - float64(prev[len(rb)])/float64(longest)
+}
+
 func (s *Store) outboxByDecide(decideID string) (OutboxRecord, error) {
 	r, err := scanOutbox(s.db.QueryRow(`SELECT `+outboxCols+` FROM outbox WHERE decide_id = ? ORDER BY id DESC LIMIT 1`, decideID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -3104,4 +3217,10 @@ func matchOutbox(m Message, rs []OutboxRecord, footer *regexp.Regexp) (OutboxRec
 		}
 	}
 	return OutboxRecord{}, false
+}
+
+// DuplicatedBy lists the newer items to r's destination with the same
+// normalized text, for outbox show.
+func (s *Store) DuplicatedBy(r OutboxRecord) ([]OutboxDup, error) {
+	return s.newerDuplicates(r, true)
 }

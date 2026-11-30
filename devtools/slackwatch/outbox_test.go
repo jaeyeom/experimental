@@ -1166,7 +1166,7 @@ func TestSupersedeFailedClosesRetry(t *testing.T) {
 	if by, err := f.store.SupersededBy(old.ID); err != nil || by != neu.ID {
 		t.Errorf("SupersededBy = %d, %v", by, err)
 	}
-	if _, err := f.ob.Retry(context.Background(), old.ID); err == nil {
+	if _, err := f.ob.Retry(context.Background(), old.ID, false); err == nil {
 		t.Fatal("retry of a superseded failed record succeeded")
 	}
 	if got := f.get(t, old.ID); got.State != OutboxCancelled {
@@ -1940,7 +1940,7 @@ func TestStaleCachedChannelReadResolvesAgain(t *testing.T) {
 			return ChannelPage{Channels: []NamedChannel{{Name: "general", ID: "C2"}}}, nil
 		}),
 	}
-	got, err := f.ob.Retry(context.Background(), r.ID)
+	got, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2107,7 +2107,7 @@ func failedDirect(t *testing.T) (*outboxFixture, OutboxRecord) {
 func TestRetryPostsOnce(t *testing.T) {
 	f, r := failedDirect(t)
 	f.reader.msg = Message{User: expectUser, Text: postedBody()}
-	got, err := f.ob.Retry(context.Background(), r.ID)
+	got, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2117,7 +2117,7 @@ func TestRetryPostsOnce(t *testing.T) {
 	if f.writer.posts[0].text != postedBody() || f.writer.posts[0].channel != "C1" {
 		t.Errorf("post = %+v", f.writer.posts[0])
 	}
-	if _, err := f.ob.Retry(context.Background(), r.ID); err == nil || !strings.Contains(err.Error(), OutboxPosted) {
+	if _, err := f.ob.Retry(context.Background(), r.ID, false); err == nil || !strings.Contains(err.Error(), OutboxPosted) {
 		t.Fatalf("second retry err = %v", err)
 	}
 	if len(f.writer.posts) != 1 || f.get(t, r.ID).State != OutboxPosted {
@@ -2130,7 +2130,7 @@ func TestRetryRefusesChangedHash(t *testing.T) {
 	if _, err := f.store.DB().Exec(`UPDATE outbox SET text = ? WHERE id = ?`, "tampered", r.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.ob.Retry(context.Background(), r.ID)
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err == nil || !strings.Contains(err.Error(), "hash") {
 		t.Fatalf("err = %v", err)
 	}
@@ -2147,7 +2147,7 @@ func TestRetryRefusesNonUIAnswer(t *testing.T) {
 			item.Messages[i].Via = "cli"
 		}
 	}
-	_, err := f.ob.Retry(context.Background(), r.ID)
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err == nil || !strings.Contains(err.Error(), "via ui") {
 		t.Fatalf("err = %v", err)
 	}
@@ -2159,7 +2159,7 @@ func TestRetryRefusesNonUIAnswer(t *testing.T) {
 func TestRetryRefusesOtherStates(t *testing.T) {
 	f := newOutboxFixture(t, PostModeDirect)
 	r := f.submit(t)
-	_, err := f.ob.Retry(context.Background(), r.ID)
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err == nil || !strings.Contains(err.Error(), OutboxPending) || !strings.Contains(err.Error(), OutboxFailed) {
 		t.Fatalf("err = %v", err)
 	}
@@ -2176,7 +2176,7 @@ func TestRetryRegistersExistingPost(t *testing.T) {
 		{User: expectUser, TS: "1700000097.000100", Text: "a different message"},
 		{User: expectUser, TS: matchTS, Text: postedBody()},
 	}
-	got, err := f.ob.Retry(context.Background(), r.ID)
+	got, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2191,7 +2191,7 @@ func TestRetryRegistersExistingPost(t *testing.T) {
 func TestRetrySearchErrorStaysFailed(t *testing.T) {
 	f, r := failedDirect(t)
 	f.reader.recentErr = errors.New("slack down")
-	_, err := f.ob.Retry(context.Background(), r.ID)
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err == nil || !strings.Contains(err.Error(), "slack down") {
 		t.Fatalf("err = %v", err)
 	}
@@ -2205,7 +2205,7 @@ func TestRetryRefusesChangedDestination(t *testing.T) {
 	if _, err := f.store.DB().Exec(`UPDATE outbox SET channel = ? WHERE id = ?`, "C9", r.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.ob.Retry(context.Background(), r.ID)
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err == nil || !strings.Contains(err.Error(), "destination") {
 		t.Fatalf("err = %v", err)
 	}
@@ -2218,7 +2218,7 @@ func TestRetryRefusesIdentityMismatch(t *testing.T) {
 	f, r := failedDirect(t)
 	f.ob.authed = ""
 	f.writer.user = "UOTHER"
-	_, err := f.ob.Retry(context.Background(), r.ID)
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err == nil || !strings.Contains(err.Error(), "UOTHER") {
 		t.Fatalf("err = %v", err)
 	}
@@ -2238,7 +2238,7 @@ func TestRetryHandoffReturnsToAwaiting(t *testing.T) {
 	if _, err := f.store.DB().Exec(`UPDATE outbox SET state = ?, reason = ? WHERE id = ?`, OutboxFailed, "chat.postMessage: not_in_channel", r.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.ob.Retry(context.Background(), r.ID)
+	got, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2595,7 +2595,7 @@ func TestOutcomeReplyManualRetry(t *testing.T) {
 	f, r := failedDirect(t)
 	f.dec.log = nil
 	f.reader.msg = Message{User: expectUser, Text: postedBody()}
-	got, err := f.ob.Retry(context.Background(), r.ID)
+	got, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3105,7 +3105,7 @@ func TestKeyMismatchRejectionManualRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := f.ob.Retry(context.Background(), r.ID)
+	got, err := f.ob.Retry(context.Background(), r.ID, false)
 	if err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
@@ -3573,5 +3573,114 @@ func TestInboundWatcherDecoupledFromAwaitingOutboxWhenOwnPostsNil(t *testing.T) 
 	}
 	if w.Source != SourceFooter || w.State != StateUnowned {
 		t.Fatalf("watch = %+v, want unowned footer watch", w)
+	}
+}
+
+// newerDraft submits a second draft to the same destination as r.
+func newerDraft(t *testing.T, f *outboxFixture, text string) OutboxRecord {
+	t.Helper()
+	r, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", DestName: "#general", Text: text,
+		Owner: "agent-1", Purpose: "announce deploy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestRetryRefusesNewerSameText(t *testing.T) {
+	for _, state := range []string{OutboxPending, OutboxApproved, OutboxPosted} {
+		t.Run(state, func(t *testing.T) {
+			f, r := failedDirect(t)
+			neu := newerDraft(t, f, r.Text+"\n")
+			if _, err := f.store.DB().Exec(`UPDATE outbox SET state = ? WHERE id = ?`, state, neu.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, err := f.ob.Retry(context.Background(), r.ID, false)
+			want := fmt.Sprintf("outbox %d: same text as outbox %d (%s); use --force to retry anyway", r.ID, neu.ID, state)
+			if err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			if len(f.writer.posts) != 0 || f.get(t, r.ID).State != OutboxFailed {
+				t.Errorf("posts %d, state %s", len(f.writer.posts), f.get(t, r.ID).State)
+			}
+		})
+	}
+}
+
+func TestRetryForceIgnoresNewerSameText(t *testing.T) {
+	f, r := failedDirect(t)
+	newerDraft(t, f, r.Text)
+	f.reader.msg = Message{User: expectUser, Text: postedBody()}
+	got, err := f.ob.Retry(context.Background(), r.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != OutboxPosted || len(f.writer.posts) != 1 {
+		t.Errorf("state %s posts %d", got.State, len(f.writer.posts))
+	}
+}
+
+func TestRetryIgnoresOtherDestination(t *testing.T) {
+	f, r := failedDirect(t)
+	if _, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C2", DestName: "#other", Text: r.Text, Owner: "agent-1", Purpose: "announce deploy",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.reader.msg = Message{User: expectUser, Text: postedBody()}
+	if got, err := f.ob.Retry(context.Background(), r.ID, false); err != nil || got.State != OutboxPosted {
+		t.Fatalf("state %s err %v", got.State, err)
+	}
+}
+
+func TestRetryRefusesNewerSimilarText(t *testing.T) {
+	f, r := failedDirect(t)
+	neu := newerDraft(t, f, r.Text+" (edited)")
+	_, err := f.ob.Retry(context.Background(), r.ID, false)
+	var dup *DuplicateError
+	if !errors.As(err, &dup) || len(dup.Dups) != 1 || !dup.Dups[0].Similar || dup.Dups[0].ID != neu.ID {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(err.Error(), "similar text to") {
+		t.Errorf("err = %v", err)
+	}
+	if d, err := f.store.DuplicatedBy(r); err != nil || len(d) != 0 {
+		t.Errorf("DuplicatedBy listed a similar item: %v, %v", d, err)
+	}
+}
+
+func TestRetryHandoffRefusesNewerSameText(t *testing.T) {
+	f := newOutboxFixture(t, PostModeHandoff)
+	r := f.submit(t)
+	if _, err := f.store.DB().Exec(`UPDATE outbox SET state = ? WHERE id = ?`, OutboxFailed, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	neu := newerDraft(t, f, r.Text)
+	if _, err := f.ob.Retry(context.Background(), r.ID, false); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("outbox %d (pending)", neu.ID)) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEditSimilarity(t *testing.T) {
+	if got := editSimilarity("abc", "abc"); got != 1 {
+		t.Errorf("equal = %v", got)
+	}
+	if got := editSimilarity("kitten", "sitting"); got < 0.57 || got > 0.58 {
+		t.Errorf("kitten/sitting = %v", got)
+	}
+}
+
+func TestAutoRetryCancelledByNewerSameText(t *testing.T) {
+	f, r := failedThenAnswered(t, testNow().Add(30*time.Second))
+	neu := newerDraft(t, f, r.Text)
+	f.poll(t)
+	got := f.get(t, r.ID)
+	if got.State != OutboxFailed || f.writer.attempts != 0 {
+		t.Fatalf("state %s attempts %d", got.State, f.writer.attempts)
+	}
+	if want := fmt.Sprintf("outbox %d (pending)", neu.ID); !strings.Contains(got.Reason, "not retried") || !strings.Contains(got.Reason, want) {
+		t.Errorf("reason = %q", got.Reason)
 	}
 }

@@ -562,6 +562,10 @@ func cmdOutboxShow(configPath string, args []string, stdout, stderr io.Writer) i
 	if err != nil {
 		return fail(stderr, err)
 	}
+	r.DuplicatedBy, err = store.DuplicatedBy(r)
+	if err != nil {
+		return fail(stderr, err)
+	}
 	if *asJSON {
 		return writeJSON(stdout, stderr, r)
 	}
@@ -579,6 +583,9 @@ func printOutbox(stdout io.Writer, r slackwatch.OutboxRecord) {
 	}
 	if r.SupersededBy != 0 {
 		fmt.Fprintf(stdout, "superseded by %d\n", r.SupersededBy)
+	}
+	for _, d := range r.DuplicatedBy {
+		fmt.Fprintf(stdout, "duplicated by %d (%s)\n", d.ID, d.State)
 	}
 	fmt.Fprintf(stdout, "destination: %s (channel %s)\n", dest(r), r.Channel)
 	if r.RequestedTo != "" && r.RequestedTo != r.Channel && r.RequestedTo != r.DestName {
@@ -726,7 +733,9 @@ func cmdOutboxCancel(configPath string, args []string, stdout, stderr io.Writer)
 }
 
 func cmdOutboxRetry(configPath string, args []string, stdout, stderr io.Writer) int {
-	pos, err := parseInterspersed(newFlagSet("outbox retry", stderr), args)
+	fs := newFlagSet("outbox retry", stderr)
+	force := fs.Bool("force", false, "retry even when a newer item to the same destination has the same or similar text")
+	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return 2
 	}
@@ -738,7 +747,15 @@ func cmdOutboxRetry(configPath string, args []string, stdout, stderr io.Writer) 
 		return usageErr(stderr, err)
 	}
 	return withOutbox(configPath, stderr, func(o *slackwatch.Outbox) error {
-		r, err := o.Retry(context.Background(), id)
+		r, err := o.Retry(context.Background(), id, *force)
+		var dup *slackwatch.DuplicateError
+		if errors.As(err, &dup) {
+			for _, d := range dup.Dups {
+				if d.Similar {
+					fmt.Fprintf(stderr, "warning: outbox %d (%s) has a similar text, possibly an edit\n", d.ID, d.State)
+				}
+			}
+		}
 		if err != nil {
 			return err //nolint:wrapcheck // Already descriptive.
 		}

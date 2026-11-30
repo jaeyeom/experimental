@@ -698,7 +698,7 @@ does not send a new message.
 | ~outbox recheck <id>~ | Read a mismatch post back again with the current config. A pass moves it to ~posted~. A failure prints the remaining problems and exits non-zero. A post that was deleted moves the record to ~cancelled~ with the reason ~post deleted~. Either way the result is replied on the decide item, which is then closed. Nothing is posted. |
 | ~outbox poke <decide-id>~ | Handle the answer to a decide item now. |
 | ~outbox cancel <id> [reason \vert --reason S]~ | Withdraw a draft that is not posted. A ~mismatch~ record, or a ~posted~ record whose message is gone, is closed too, for example ~outbox cancel 12 "post deleted"~. |
-| ~outbox retry <id>~ | Post a failed direct record once, or return a failed handoff record to ~awaiting-handoff~. |
+| ~outbox retry <id> [--force]~ | Post a failed direct record once, or return a failed handoff record to ~awaiting-handoff~. Refused when a newer item to the same destination is pending, approved, or posted with the same or similar text; ~--force~ overrides. |
 | ~outbox repair [--channel <id>=<D…> ...]~ | With no ~--channel~, list records whose channel is still a user id. It does not call Slack. With ~--channel~, rewrite only those records and their watches onto the given ~D…~ channel, merging a duplicate watch. A record whose channel is in ~inbound.ignoreChannels~ is printed as ~skipped (ignored channel)~ and left unchanged, even when a mapping names it. |
 | ~pin~ | Check the write token with ~auth.test~ and pin it in the config. |
 
