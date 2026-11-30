@@ -1,0 +1,39 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "backend.go",
+        "keys.go",
+        "model.go",
+        "styles.go",
+    ],
+    importpath = "github.com/jaeyeom/experimental/devtools/memstore/tui",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//devtools/memstore:go_default_library",
+        "@com_github_charmbracelet_bubbles//key:go_default_library",
+        "@com_github_charmbracelet_bubbletea//:go_default_library",
+        "@com_github_charmbracelet_lipgloss//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    size = "small",
+    srcs = ["model_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//devtools/memstore:go_default_library",
+        "@com_github_charmbracelet_bubbletea//:go_default_library",
+    ],
+)
+
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//tools/lint:__pkg__"],
+)

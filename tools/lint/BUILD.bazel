@@ -313,6 +313,7 @@ filegroup(
         "//devtools/linters/wrapcheck:go_srcs",
         "//devtools/memstore:go_srcs",
         "//devtools/memstore/cmd/memstore:go_srcs",
+        "//devtools/memstore/tui:go_srcs",
         "//devtools/orglint:go_srcs",
         "//devtools/orglint/cmd/org-lint-go:go_srcs",
         "//devtools/pkg/baseline:go_srcs",

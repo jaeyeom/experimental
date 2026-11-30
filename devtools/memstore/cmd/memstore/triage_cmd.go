@@ -9,7 +9,7 @@ import (
 
 func (a *app) cmdTriage(args []string) int {
 	if len(args) == 0 {
-		a.errorf("usage: memstore triage list|approve|reject ...")
+		a.errorf("usage: memstore triage list|approve|reject|ui ...")
 		return exitUsage
 	}
 	switch args[0] {
@@ -19,6 +19,8 @@ func (a *app) cmdTriage(args []string) int {
 		return a.cmdTriageApprove(args[1:])
 	case "reject":
 		return a.cmdTriageReject(args[1:])
+	case "ui":
+		return a.runUI("triage ui", "memstore triage ui [--vault V] [--profile P] [--by C] [--reason R]", "triage", args[1:])
 	default:
 		a.errorf("unknown triage subcommand %q", args[0])
 		return exitUsage

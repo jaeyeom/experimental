@@ -130,6 +130,11 @@ func (p Policy) HasCapability(cap Capability) bool {
 	return ok
 }
 
+// Name returns the profile name this policy was resolved from.
+func (p Policy) Name() string {
+	return p.name
+}
+
 // AllowedVaults returns the sorted list of vaults permitted by the policy.
 func (p Policy) AllowedVaults() []string {
 	return sortedKeys(p.vaults)
