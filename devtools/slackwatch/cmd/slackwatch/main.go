@@ -76,6 +76,8 @@ var commands = map[string]func(configPath string, args []string, stdout, stderr 
 	"subs":    cmdSubs,
 	"status":  cmdStatus,
 	"inbound": cmdInbound,
+	"notice":  cmdNotice,
+	"digest":  cmdDigest,
 	"post":    cmdPost,
 	"outbox":  cmdOutbox,
 	"canned":  cmdCanned,
@@ -106,6 +108,10 @@ Commands:
                       server heartbeat; exits 1 when down, stale, or undelivered
   slackwatch inbound [--since DUR|DATE] [--json]
                       recorded DMs and mentions
+  slackwatch notice mark <notice-id> --no-action|--handled|--escalated [--note S]
+                      record a triage outcome on an inbound notice (the id is in the notification)
+  slackwatch digest --since DUR|DATE [--outcome no-action|handled|escalated] [--json]
+                      marked notices in the window, grouped by channel
   slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --canned ID --owner T --purpose S [--ref R ...] [--supersedes ID] [--owner-unchecked] [--json]
                       submit a draft; it is posted only after the user approves
                       the exact text and destination in decide (needs post.mode).

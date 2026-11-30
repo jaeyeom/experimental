@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "main.go",
+        "notice.go",
         "outbox.go",
         "owner.go",
         "serve.go",
@@ -41,6 +42,7 @@ go_test(
     size = "small",
     srcs = [
         "main_test.go",
+        "notice_test.go",
         "outbox_test.go",
         "outboxpoll_test.go",
         "serve_test.go",

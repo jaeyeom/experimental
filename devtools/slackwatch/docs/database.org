@@ -13,7 +13,7 @@ records how many have run.
 | ~watch_posts~ | The registered posts under a watch. |
 | ~replies~ | Replies seen in watched threads, and messages in subscribed channels (no watch). Unique per ~(channel, ts)~. |
 | ~reactions~ | Reactions on watched posts. |
-| ~inbound~ | DMs and mentions addressed to the user. ~notified~ is 1 once an ~inbound~ notification was committed. |
+| ~inbound~ | DMs and mentions addressed to the user. ~notified~ is 1 once an ~inbound~ notification was committed. ~id~ is the notice id. ~outcome~, ~outcome_note~, and ~outcome_at~ hold the triage outcome from ~slackwatch notice mark~. |
 | ~subs~ | Channel subscriptions. |
 | ~cursors~ | Last seen ts per scope. |
 | ~deliveries~ | Notify attempts, delivered or not. |

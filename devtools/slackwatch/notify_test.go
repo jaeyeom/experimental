@@ -508,3 +508,10 @@ func readTestFile(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+func TestMessageNamesNoticeID(t *testing.T) {
+	got := message(Notification{Event: EventInbound, Kind: inboundDM, Channel: "D9", NoticeID: 7}, "hi")
+	if !strings.Contains(got, "Notice id: 7") || !strings.Contains(got, "slackwatch notice mark 7 --no-action") {
+		t.Errorf("message = %q, want the notice id and the mark command", got)
+	}
+}

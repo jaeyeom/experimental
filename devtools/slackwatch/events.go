@@ -292,7 +292,13 @@ func (p *Processor) storeInbound(ctx context.Context, m Message, d decision) (st
 	if !notify {
 		return "", nil
 	}
-	if err := p.notify(ctx, p.inboundNote(m, d.kind)); err != nil {
+	note := p.inboundNote(m, d.kind)
+	id, err := p.Store.noticeID(m.Channel, m.TS)
+	if err != nil {
+		return "", err
+	}
+	note.NoticeID = id
+	if err := p.notify(ctx, note); err != nil {
 		return "", err
 	}
 	return p.Config.Target(p.Config.Inbound.Target), nil

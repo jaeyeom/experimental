@@ -226,6 +226,13 @@ CREATE INDEX channels_id ON channels (id);
 	`
 ALTER TABLE inbound ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;
 `,
+	// outcome is the triage outcome the agent marked on a notice, with an
+	// optional note and the unix time it was marked. '' is unmarked.
+	`
+ALTER TABLE inbound ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
+ALTER TABLE inbound ADD COLUMN outcome_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE inbound ADD COLUMN outcome_at INTEGER NOT NULL DEFAULT 0;
+`,
 	// requested_to is the destination the user typed. channel is the
 	// conversation id events arrive on: D… for a DM, not the user id.
 	// users caches a lowercase name to one user id, as channels does.

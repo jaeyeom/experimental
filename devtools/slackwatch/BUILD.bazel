@@ -10,6 +10,7 @@ go_library(
         "events.go",
         "inbound.go",
         "names.go",
+        "notice.go",
         "notify.go",
         "outbox.go",
         "post.go",

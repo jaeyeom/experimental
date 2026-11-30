@@ -1,0 +1,45 @@
+{
+  "outcome": "no-action",
+  "channels": [
+    {
+      "channel": "C1",
+      "notices": [
+        {
+          "id": 1,
+          "ts": "1700000000.000100",
+          "time": "2023-11-14T22:13:20Z",
+          "author": "U1",
+          "snippet": "build \u003c@U0\u003e finished",
+          "permalink": "https://x.slack.com/archives/C1/p1700000000000100",
+          "note": "ok",
+          "markedAt": "2023-11-14T22:30:00Z"
+        },
+        {
+          "id": 2,
+          "ts": "1700000100.000100",
+          "time": "2023-11-14T22:15:00Z",
+          "author": "U2",
+          "snippet": "thanks",
+          "permalink": "https://x.slack.com/archives/C1/p1700000100000100",
+          "note": "ok",
+          "markedAt": "2023-11-14T22:30:00Z"
+        }
+      ]
+    },
+    {
+      "channel": "D2",
+      "notices": [
+        {
+          "id": 3,
+          "ts": "1700000200.000100",
+          "time": "2023-11-14T22:16:40Z",
+          "author": "U3",
+          "snippet": "fyi",
+          "permalink": "https://x.slack.com/archives/D2/p1700000200000100",
+          "note": "ok",
+          "markedAt": "2023-11-14T22:30:00Z"
+        }
+      ]
+    }
+  ]
+}

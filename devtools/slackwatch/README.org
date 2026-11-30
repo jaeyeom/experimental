@@ -278,6 +278,7 @@ environment variable and is never written into the command string.
 | ~SLACKWATCH_THREAD_TS~ | Thread ts when an inbound message is in a thread. |
 | ~SLACKWATCH_PERMALINK~ | Permalink of an inbound message. |
 | ~SLACKWATCH_KIND~ | ~dm~ or ~mention~ for an inbound event. |
+| ~SLACKWATCH_NOTICE_ID~ | Notice id of an inbound event, for ~slackwatch notice mark~. |
 
 - An owner is looked up in ~targets~. An owner that is not there is used
   as a raw address. ~fallbackTarget~ is looked up the same way.
@@ -524,6 +525,8 @@ resolving the channel.
 | ~serve~ | Run the server: Socket Mode, catch-up, and the sweep. |
 | ~status [--json]~ | Show the server heartbeat. |
 | ~inbound [--since WHEN] [--json]~ | List recorded DMs and mentions, oldest first. |
+| ~notice mark ID --no-action\vert--handled\vert--escalated [--note S]~ | Record a triage outcome on an inbound notice. ID is the notice id in the notification. Marking again replaces the outcome and records when. |
+| ~digest --since WHEN [--outcome O] [--json]~ | List the notices posted since WHEN that carry outcome O (default ~no-action~), grouped by channel. Unmarked notices are left out. |
 
 ~serve~ writes a heartbeat to the ~status~ row when it starts, on every
 connection change, event, catch-up, and sweep, and at least once a
@@ -557,6 +560,14 @@ counts both. Inspect the attempts in the ~deliveries~ table.
 date (from the start of that local day), or RFC 3339. Without it,
 ~inbound~ lists everything. The ~--json~ form is an array of objects
 with ~channel~, ~ts~, ~author~, ~text~, and ~kind~ (~dm~ or ~mention~).
+
+The ~--json~ form of ~digest~ is an object with ~outcome~ and ~channels~,
+an array of ~{channel, notices}~ in channel order. Each notice has ~id~,
+~ts~, ~time~ (UTC RFC 3339), ~author~, ~authorName~ (only when cached),
+~snippet~ (first 80 characters, one line), ~permalink~ (when the
+workspace URL is known), ~note~ (when set), and ~markedAt~ (UTC RFC
+3339). The window applies to when the message was posted. The digest
+only reads the local store; it never posts to Slack.
 
 * Running as a service
 

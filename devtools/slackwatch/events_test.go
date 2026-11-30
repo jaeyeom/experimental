@@ -649,6 +649,9 @@ func TestInboundDMNotifiesOnce(t *testing.T) {
 		n.Permalink != "https://x.slack.com/archives/D9/p1700000100000100" || n.ReplyLink != n.Permalink {
 		t.Errorf("note = %+v", n)
 	}
+	if id, err := f.store.noticeID("D9", msg.TS); err != nil || n.NoticeID != id {
+		t.Errorf("NoticeID = %d, want stored id %d (%v)", n.NoticeID, id, err)
+	}
 	if f.notified(t, "D9", msg.TS) != 1 {
 		t.Error("notified = 0, want 1")
 	}
