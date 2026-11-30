@@ -18,7 +18,7 @@ func TestReadmeRequiredPhrases(t *testing.T) {
 	head := readme[:org]
 	for _, want := range []string{
 		"#+TITLE: Linters",
-		"nine linters",
+		"ten linters",
 		"py-import-time-work",
 		"py-import-time-work: allow",
 		".baselines/py-import-time-work.json",
@@ -28,6 +28,8 @@ func TestReadmeRequiredPhrases(t *testing.T) {
 		"py-sibling-import",
 		"py-module-import",
 		"py-module-import: allow",
+		"py-test-sleep",
+		"py-test-sleep: allow -- <reason>",
 		".baselines/py-module-import.json",
 		"subdirectory=devtools/linters/pylinters",
 		"migration-immutability",
@@ -82,6 +84,7 @@ func TestReadmeRequiredPhrases(t *testing.T) {
 		"py-module-import",
 		"py-main-guard",
 		"py-import-time-work",
+		"py-test-sleep",
 		"* Index",
 	} {
 		if !strings.Contains(head, want) {
@@ -148,8 +151,8 @@ func TestReadmeIndexTableIsRectangular(t *testing.T) {
 			widths = append(widths, len(line))
 		}
 	}
-	if len(widths) < 11 {
-		t.Fatalf("index table has %d rows, want header, separator, and nine tools", len(widths))
+	if len(widths) < 12 {
+		t.Fatalf("index table has %d rows, want header, separator, and ten tools", len(widths))
 	}
 	for i, width := range widths {
 		if width != widths[0] {

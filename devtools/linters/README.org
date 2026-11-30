@@ -3,7 +3,7 @@
 
 * Overview
 
-This directory holds nine linters. ~org-lint~ runs Emacs's built-in
+This directory holds ten linters. ~org-lint~ runs Emacs's built-in
 Org-mode linter from the command line, so ~.org~ files can be checked in
 CI. ~agents-md-size~ enforces per-file and cascading ancestor byte size
 limits on ~AGENTS.md~ files with ratchetable baselines.
@@ -15,20 +15,23 @@ from first-party code and asks for ~from pkg import mod~.
 ~py-main-guard~ requires the ~__main__~ guard on Python files that are run
 directly, and that a guard running tests passes their result to the exit
 code. ~py-import-time-work~ flags module-level work in Python entry
-modules (or all modules) that runs whenever the file is imported. The two Go
+modules (or all modules) that runs whenever the file is imported.
+~py-test-sleep~ flags a Python test that waits a fixed time instead of
+waiting on the condition. The two Go
 linters catch patterns ~go vet~ doesn't: interface assertions that guard
 nothing, and package-level variables that should be constants or that
 run code at init time.
 
 ~make lint~ runs ~pkgvar~, ~py-sibling-import~, ~py-module-import~,
-~py-main-guard~ and ~py-import-time-work~.
+~py-main-guard~, ~py-import-time-work~ and ~py-test-sleep~.
 [[file:../devcheck/README.org][devcheck]] runs
 ~unnecessary-interface-assertion-linter~ when it falls back to Go tools.
 Emacs packages for ~org-lint~ come from
 [[file:../setup-dev/README.org][setup-dev]].
 
 Go 1.26 or later for the Go tools. ~py-sibling-import~,
-~py-module-import~, ~py-main-guard~ and ~py-import-time-work~ need
+~py-module-import~, ~py-main-guard~, ~py-import-time-work~ and
+~py-test-sleep~ need
 Python 3.11 or later and git; ~py-main-guard~ and ~py-import-time-work~
 also run ~bazel query~ in a Bazel workspace.
 
@@ -45,6 +48,7 @@ also run ~bazel query~ in a Bazel workspace.
 | py-module-import                       | from pkg.mod import Name from first-party Python code        | Python   | make lint, CLI                 |
 | py-main-guard                          | __main__ guard on run-directly files; test exit codes kept   | Python   | make lint, CLI                 |
 | py-import-time-work                    | Module-level work in run-directly Python files (or all)      | Python   | make lint, CLI                 |
+| py-test-sleep                          | Fixed-duration sleep or wait in a Python test                | Python   | make lint, CLI                 |
 
 * Tools
 
@@ -430,7 +434,8 @@ Generated files (~*_pb2.py~, ~*_pb2_grpc.py~) are skipped by default.
 Only git-tracked files are checked.
 
 It lives in [[file:pylinters/][pylinters]], a Python project that also
-holds ~py-module-import~, ~py-main-guard~ and ~py-import-time-work~.
+holds ~py-module-import~, ~py-main-guard~, ~py-import-time-work~ and
+~py-test-sleep~.
 
 *** Install
 
@@ -867,6 +872,96 @@ Flags: shared entry flags (~--entry-source~, ~--script-glob~,
 - Exits 1 when there are violations or stale baseline entries.
 - Exits 2 on invalid flags, config, baseline or entry list, a failing
   ~bazel query~ or unresolvable main, a checked file that does not
+  parse, a path outside the repo, or git errors.
+
+** py-test-sleep
+
+Flags a fixed-duration wait in a Python test:
+
+#+BEGIN_SRC python
+import threading
+import time
+
+
+def test_worker(worker):
+    worker.start()
+    time.sleep(1)                     # flagged: fixed-sleep
+    threading.Event().wait(1)         # flagged: unset-event-wait
+    while not worker.done():
+        time.sleep(0.01)              # fine: poll interval
+    assert worker.result == 42
+#+END_SRC
+
+A fixed wait flakes when it is too short under load, and slows every run
+when it is long enough. Waiting on the condition returns as soon as it
+holds, and its timeout only bounds the failure case.
+
+#+BEGIN_EXAMPLE
+worker_test.py:7: fixed-sleep: `time.sleep()` waits a fixed time; wait on the condition instead
+#+END_EXAMPLE
+
+In a test file (~test_*.py~, ~*_test.py~, ~conftest.py~, anything under
+~tests/~) it reports:
+
+- ~fixed-sleep~: ~time.sleep~, ~asyncio.sleep~, ~trio.sleep~,
+  ~anyio.sleep~ or ~gevent.sleep~ with a duration other than a literal
+  ~0~, which only yields. Import aliases are followed.
+- ~unset-event-wait~: ~.wait(timeout)~ on an ~Event~ nothing can set:
+  one built inline, or a name bound once to a new ~Event~ and used for
+  nothing but ~.wait~.
+- ~bare-allow~: the allow directive with no reason after it.
+
+It allows a sleep:
+
+- in a loop that can end on a condition: a ~while~ loop whose test is
+  not a constant true, or a loop whose body returns, raises, or breaks
+  out of it. A ~break~ in a nested loop does not count, and neither does
+  a loop around the function the sleep is defined in;
+- while a patch of ~sleep~ is in force: a ~mock.patch~ decorator on the
+  function or its class, a ~with mock.patch(...)~ block, or an earlier
+  top-level statement of the function that activates one
+  (~monkeypatch.setattr~, ~mocker.patch~, ~mock.patch(...).start()~);
+- on a statement that carries ~# py-test-sleep: allow -- <reason>~.
+
+A fake clock (freezegun, time-machine) is not an exemption: it changes
+the time the code reads, and ~time.sleep~ still blocks. Sleeps reached
+through a helper in another module are not followed.
+
+*** Install
+
+#+BEGIN_SRC bash
+uvx --from "git+https://github.com/jaeyeom/experimental@<tag>#subdirectory=devtools/linters/pylinters" py-test-sleep
+#+END_SRC
+
+*** Usage
+
+#+BEGIN_SRC bash
+py-test-sleep
+py-test-sleep path/to/file_test.py
+git diff --name-only -z origin/main | py-test-sleep --stdin0
+py-test-sleep --test-glob '**/*_check.py' --exclude 'integration/**'
+#+END_SRC
+
+*** Configuration
+
+Optional, in the repo root's ~pyproject.toml~. Unknown keys are errors.
+
+#+BEGIN_SRC toml
+[tool.pylinters.test-sleep]
+test-globs = ["**/test_*.py", "**/*_test.py", "**/conftest.py", "**/tests/**"]
+exclude = []                     # added to [tool.pylinters].exclude
+allow-directive = "py-test-sleep: allow"
+#+END_SRC
+
+~--test-glob~ (repeatable) replaces ~test-globs~, ~--exclude~
+(repeatable) adds to the excludes, and ~--allow-directive~ replaces the
+directive.
+
+*** Exit codes
+
+- Exits 0 when no scanned test file waits a fixed time.
+- Exits 1 when there are violations.
+- Exits 2 on invalid flags or config, a scanned file that does not
   parse, a path outside the repo, or git errors.
 
 * Development

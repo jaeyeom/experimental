@@ -36,6 +36,13 @@ py_binary(
     deps = [":pylinters"],
 )
 
+py_binary(
+    name = "py-test-sleep",
+    srcs = ["src/pylinters/cli/testsleep.py"],
+    main = "src/pylinters/cli/testsleep.py",
+    deps = [":pylinters"],
+)
+
 [
     py_test(
         name = name,
@@ -53,6 +60,7 @@ py_binary(
         "cli_main_guard_test",
         "cli_module_import_test",
         "cli_sibling_import_test",
+        "cli_testsleep_test",
         "config_test",
         "entries_test",
         "files_test",
@@ -65,6 +73,7 @@ py_binary(
         "names_test",
         "repo_lint_test",
         "sibling_import_test",
+        "testsleep_test",
     ]
 ]
 
@@ -143,6 +152,7 @@ filegroup(
         ("main-guard", True),
         ("module-import", False),
         ("sibling-import", False),
+        ("test-sleep", False),
     ]
 ]
 

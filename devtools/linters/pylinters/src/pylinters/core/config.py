@@ -20,6 +20,7 @@ CHECKERS: tuple[str, ...] = (
     "sibling-import",
     "main-guard",
     "import-time-work",
+    "test-sleep",
     "entries",
 )
 

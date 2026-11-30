@@ -1,4 +1,4 @@
-"""Hermetic Bazel test runner and unit tests for the four pylinters."""
+"""Hermetic Bazel test runner and unit tests for the pylinters."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pylinters import (
     main_guard,
     module_import,
     sibling_import,
+    testsleep,
 )
 from pylinters.core import baseline, entries, files
 
@@ -143,6 +144,13 @@ def run_checker(
         if si_result.files_scanned == 0:
             return ["py-sibling-import scanned 0 files"]
         return [str(v) for v in si_result.violations]
+
+    if checker == "test-sleep":
+        ts_cfg = testsleep.load_config(pyproject)
+        ts_result = testsleep.check(fs, ts_cfg, read)
+        if ts_result.files_scanned == 0:
+            return ["py-test-sleep scanned 0 files"]
+        return [str(v) for v in ts_result.violations]
 
     raise ValueError(f"unknown checker: {checker!r}")
 
@@ -273,6 +281,27 @@ def test_sibling_import_passes_and_fails(tmp_path: Path) -> None:
     )
     failures = run_checker("sibling-import", str(tmp_path), paths)
     assert any("bare import of sibling module" in line for line in failures)
+
+
+def test_test_sleep_passes_and_fails(tmp_path: Path) -> None:
+    """test-sleep passes on a poll loop and fails on a fixed sleep."""
+    paths = _write_tree(
+        tmp_path,
+        {
+            "a_test.py": (
+                "import time\n\n\ndef test_a(ready):\n"
+                "    while not ready():\n        time.sleep(0.01)\n"
+            ),
+        },
+    )
+    assert run_checker("test-sleep", str(tmp_path), paths) == []
+
+    (tmp_path / "a_test.py").write_text(
+        "import time\n\n\ndef test_a():\n    time.sleep(1)\n",
+        encoding="utf-8",
+    )
+    failures = run_checker("test-sleep", str(tmp_path), paths)
+    assert any("fixed-sleep" in line for line in failures)
 
 
 def test_repo_lint() -> None:

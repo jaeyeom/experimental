@@ -14,6 +14,7 @@ py-import-time-work = "pylinters.cli.import_time_work:run"
 py-main-guard = "pylinters.cli.main_guard:run"
 py-module-import = "pylinters.cli.module_import:run"
 py-sibling-import = "pylinters.cli.sibling_import:run"
+py-test-sleep = "pylinters.cli.testsleep:run"
 
 [tool.hatch.version]
 source = "vcs"
