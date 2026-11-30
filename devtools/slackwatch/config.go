@@ -93,6 +93,9 @@ type Config struct {
 	// Canned lists pre-approved texts configured by the user that skip
 	// the per-post decide approval.
 	Canned []CannedResponse `json:"canned"`
+
+	// Enrich lists local commands that add context to matching notices.
+	Enrich []EnrichConfig `json:"enrich"`
 }
 
 // CannedScopeThreadReplyOnly restricts a canned response to replies in
@@ -522,6 +525,9 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("parse slackwatch config %s: %w", path, err)
 	}
 	if err := cfg.Inbound.normalize(); err != nil {
+		return Config{}, fmt.Errorf("parse slackwatch config %s: %w", path, err)
+	}
+	if err := validateEnrich(cfg.Enrich); err != nil {
 		return Config{}, fmt.Errorf("parse slackwatch config %s: %w", path, err)
 	}
 	if err := validateCanned(cfg.Canned); err != nil {

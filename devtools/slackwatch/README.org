@@ -230,6 +230,7 @@ drafts created with ~slackwatch post~.
 | ~post.footer~ | none | Direct mode: text appended to every post. When set, startup checks that normalizing "text" plus the footer yields "text". |
 | ~post.pinSalt~ | none | Direct mode: salt of the token pin. ~slackwatch pin~ sets it. |
 | ~post.tokenPin~ | none | Direct mode: pin of the write token. ~slackwatch pin~ sets it. |
+| ~enrich~ | none | List of ~{match, command, timeoutSeconds}~. When ~match~ (a regex) matches a notice's text or its links, ~command~ (an argv list, run with no shell) gets the notice as JSON on stdin: ~channel~, ~ts~, ~author~, ~text~, ~links~, ~permalink~, ~captures~ (index 0 is the whole match), and ~named~ groups. Its stdout, capped at 2 KB and marked ~[truncated]~, is appended to the notice as an enrichment block. A non-zero exit, a timeout (default 10 s), or a crash adds ~enrichment failed: <reason>~ instead; the notice is still delivered. Matching notices are delivered from a goroutine, so a slow command delays only that notice. Blocks follow config order. The output is data from a local command that may echo Slack content. |
 | ~inbound.target~ | none | Required when ~inbound~ is set. Agent notified of a new DM or mention. Looked up in ~targets~. |
 | ~inbound.kinds~ | ~dm~ and ~mention~ | Which stored inbound messages to notify. |
 | ~inbound.ignoreAuthors~ | none | Authors, such as bots, that are stored but not notified. |
