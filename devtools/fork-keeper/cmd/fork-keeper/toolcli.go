@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,7 +61,10 @@ func newForkKeeperToolWith(env []string, lookPath func(string) (string, error)) 
 		ModulePath:  "github.com/jaeyeom/experimental",
 		MainPackage: "github.com/jaeyeom/experimental/devtools/fork-keeper/cmd/fork-keeper",
 		SkillText:   skillText,
-		LookPath:    lookPath,
+		SkillFiles: []toolcli.SkillFile{
+			{Path: "references/threat-checklist.md", Content: threatChecklistText},
+		},
+		LookPath: lookPath,
 		RegisterDoctorFlags: func(fsFlag *flag.FlagSet) func(context.Context, io.Writer, io.Writer) (int, bool) {
 			fsFlag.StringVar(&configFlag, "config", "", "path to forks.json")
 			return nil
@@ -87,7 +91,11 @@ func newForkKeeperToolWith(env []string, lookPath func(string) (string, error)) 
 				if lp == nil {
 					lp = exec.LookPath
 				}
-				return extraDoctorChecks(ctx, env, lp, defaultRunCmd, resolveCfgPath)
+				checks := extraDoctorChecks(ctx, env, lp, defaultRunCmd, resolveCfgPath)
+				cfg, hasCfg := loadDoctorConfig(resolveCfgPath)
+				return append(checks, checkReviewerSkill(cfg, hasCfg, env, func() ([]toolcli.SkillStatusEntry, error) {
+					return skillStatusEntries(&tool)
+				}))
 			},
 		},
 	}
@@ -95,19 +103,21 @@ func newForkKeeperToolWith(env []string, lookPath func(string) (string, error)) 
 }
 
 func extraDoctorChecks(ctx context.Context, env []string, lookPath func(string) (string, error), runCmd cmdRunner, resolveCfgPath func() (string, bool)) []toolcli.CheckResult {
-	var cfg forkkeeper.Config
-	hasCfg := false
-	if path, ok := resolveCfgPath(); ok {
-		if loaded, err := forkkeeper.LoadConfig(path); err == nil {
-			cfg = loaded
-			hasCfg = true
-		}
-	}
+	cfg, hasCfg := loadDoctorConfig(resolveCfgPath)
 	return []toolcli.CheckResult{
 		checkGHBin(cfg, env, lookPath),
 		checkSandbox(env, lookPath),
 		checkReviewer(ctx, cfg, hasCfg, env, lookPath, runCmd),
 	}
+}
+
+func loadDoctorConfig(resolveCfgPath func() (string, bool)) (forkkeeper.Config, bool) {
+	if path, ok := resolveCfgPath(); ok {
+		if loaded, err := forkkeeper.LoadConfig(path); err == nil {
+			return loaded, true
+		}
+	}
+	return forkkeeper.Config{}, false
 }
 
 func checkGHBin(cfg forkkeeper.Config, env []string, lookPath func(string) (string, error)) toolcli.CheckResult {
@@ -310,4 +320,81 @@ func lookupEnvValue(env []string, key string) (string, bool) {
 		}
 	}
 	return val, found
+}
+
+// reviewerSkillAgents maps a reviewer executable name to the toolcli agent
+// whose skill directory holds the fork-keeper skill.
+var reviewerSkillAgents = map[string]toolcli.Agent{
+	"claude": toolcli.AgentClaude,
+	"codex":  toolcli.AgentCodex,
+	"agy":    toolcli.AgentAntigravity,
+	"grok":   toolcli.AgentGrok,
+}
+
+func skillStatusEntries(tool *toolcli.Tool) ([]toolcli.SkillStatusEntry, error) {
+	var buf bytes.Buffer
+	if err := tool.RunSkillStatus(true, &buf); err != nil {
+		return nil, fmt.Errorf("skill status: %w", err)
+	}
+	var out toolcli.SkillStatusOutput
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+		return nil, fmt.Errorf("parse skill status: %w", err)
+	}
+	return out.Entries, nil
+}
+
+// checkReviewerSkill warns when a configured reviewer maps to a supported
+// toolcli agent but the fork-keeper skill is not installed (or is stale) for it.
+func checkReviewerSkill(cfg forkkeeper.Config, hasCfg bool, env []string, status func() ([]toolcli.SkillStatusEntry, error)) toolcli.CheckResult {
+	const name = "reviewer-skill"
+	bins, err := collectConfiguredReviewerBins(cfg, hasCfg, env)
+	if err != nil {
+		return toolcli.CheckResult{Name: name, Status: toolcli.StatusOK, Detail: "skipped: " + err.Error()}
+	}
+	var agents []toolcli.Agent
+	seen := make(map[toolcli.Agent]bool)
+	for _, b := range bins {
+		if a, ok := reviewerSkillAgents[filepath.Base(b)]; ok && !seen[a] {
+			seen[a] = true
+			agents = append(agents, a)
+		}
+	}
+	if len(agents) == 0 {
+		return toolcli.CheckResult{Name: name, Status: toolcli.StatusOK, Detail: "no skill-capable reviewer agent configured"}
+	}
+	entries, err := status()
+	if err != nil {
+		return toolcli.CheckResult{Name: name, Status: toolcli.StatusWarn, Detail: err.Error()}
+	}
+	var current, problems, hints []string
+	for _, a := range agents {
+		state := "missing"
+		for _, e := range entries {
+			if e.Agent != a {
+				continue
+			}
+			if e.Status == "current" {
+				state = "current"
+				break
+			}
+			if e.Status == "stale" {
+				state = "stale"
+			}
+		}
+		if state == "current" {
+			current = append(current, string(a))
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("%s (%s)", a, state))
+		hints = append(hints, fmt.Sprintf("fork-keeper skill install --agent %s", a))
+	}
+	if len(problems) > 0 {
+		return toolcli.CheckResult{
+			Name:   name,
+			Status: toolcli.StatusWarn,
+			Detail: "fork-keeper skill not up to date for reviewer agent: " + strings.Join(problems, ", "),
+			Hint:   "run `" + strings.Join(hints, "` and `") + "`",
+		}
+	}
+	return toolcli.CheckResult{Name: name, Status: toolcli.StatusOK, Detail: "fork-keeper skill current for: " + strings.Join(current, ", ")}
 }

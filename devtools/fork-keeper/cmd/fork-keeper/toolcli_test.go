@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/chorong-sh/chorong/pkg/toolcli"
+	forkkeeper "github.com/jaeyeom/experimental/devtools/fork-keeper"
 )
 
 func TestForkKeeperToolCLIConformance(t *testing.T) {
@@ -235,5 +236,59 @@ func TestForkKeeperToolModulePath(t *testing.T) {
 	const want = "github.com/jaeyeom/experimental"
 	if tool.ModulePath != want {
 		t.Fatalf("ModulePath = %q, want %q", tool.ModulePath, want)
+	}
+}
+
+func TestCheckReviewerSkill(t *testing.T) {
+	entries := func(agent toolcli.Agent, status string) func() ([]toolcli.SkillStatusEntry, error) {
+		return func() ([]toolcli.SkillStatusEntry, error) {
+			return []toolcli.SkillStatusEntry{{Agent: agent, Scope: toolcli.ScopeUser, Status: status}}, nil
+		}
+	}
+	cfg := func(cmd ...string) forkkeeper.Config { return forkkeeper.Config{ReviewerCmd: cmd} }
+
+	t.Run("no-reviewer-or-unknown-reviewer", func(t *testing.T) {
+		for _, c := range []forkkeeper.Config{{}, cfg("my-reviewer")} {
+			res := checkReviewerSkill(c, true, nil, entries(toolcli.AgentClaude, "missing"))
+			if res.Status != toolcli.StatusOK {
+				t.Fatalf("expected ok, got %+v", res)
+			}
+		}
+	})
+	t.Run("missing-warns-with-hint", func(t *testing.T) {
+		res := checkReviewerSkill(cfg("agy", "-p", "/fork-keeper sync"), true, nil, entries(toolcli.AgentAntigravity, "missing"))
+		if res.Status != toolcli.StatusWarn || !strings.Contains(res.Hint, "fork-keeper skill install --agent antigravity") {
+			t.Fatalf("expected warn with install hint, got %+v", res)
+		}
+	})
+	t.Run("stale-warns", func(t *testing.T) {
+		res := checkReviewerSkill(cfg("claude", "-p"), true, nil, entries(toolcli.AgentClaude, "stale"))
+		if res.Status != toolcli.StatusWarn || !strings.Contains(res.Detail, "stale") {
+			t.Fatalf("expected stale warn, got %+v", res)
+		}
+	})
+	t.Run("current-ok", func(t *testing.T) {
+		res := checkReviewerSkill(cfg("/usr/bin/codex", "exec"), true, nil, entries(toolcli.AgentCodex, "current"))
+		if res.Status != toolcli.StatusOK || !strings.Contains(res.Detail, "codex") {
+			t.Fatalf("expected ok, got %+v", res)
+		}
+	})
+	t.Run("status-error-warns", func(t *testing.T) {
+		res := checkReviewerSkill(cfg("grok"), true, nil, func() ([]toolcli.SkillStatusEntry, error) {
+			return nil, errors.New("boom")
+		})
+		if res.Status != toolcli.StatusWarn {
+			t.Fatalf("expected warn, got %+v", res)
+		}
+	})
+}
+
+func TestForkKeeperSkillBundlesChecklist(t *testing.T) {
+	tool := newForkKeeperToolWith(nil, func(f string) (string, error) { return "/bin/" + f, nil })
+	if len(tool.SkillFiles) != 1 || tool.SkillFiles[0].Path != "references/threat-checklist.md" || tool.SkillFiles[0].Content == "" {
+		t.Fatalf("unexpected SkillFiles: %+v", tool.SkillFiles)
+	}
+	if !strings.Contains(tool.SkillText, "FORK_KEEPER_RANGE_FILE") || !strings.Contains(tool.SkillText, "threat-checklist.md") {
+		t.Fatal("skill text lacks full review procedure")
 	}
 }

@@ -96,6 +96,8 @@ It supplies:
 - `FORK_KEEPER_SCHEMA_FILE` (`verdict-schema.json`)
 - `FORK_KEEPER_BRANCH`, `FORK_KEEPER_REPO`, `FORK_KEEPER_WORK_DIR`, `FORK_KEEPER_UPSTREAM_OLD`, `FORK_KEEPER_UPSTREAM_NEW`, `FORK_KEEPER_REVIEW_BASE`, `FORK_KEEPER_CANDIDATE_HEAD`
 
+`fork-keeper skill install --agent <claude|codex|antigravity|grok>` installs the bundled `/fork-keeper` review skill (full threat-review procedure plus `references/threat-checklist.md`) for an agent, so an agent reviewer can be invoked with `/fork-keeper sync --out {out} -b {branch}` without any external plugin (for `agy`, use `["agy", ..., "/fork-keeper sync --out {out} -b {branch}"]` and do not pass `--disable-slash-commands`). `fork-keeper doctor` warns (`reviewer-skill`) when a configured `claude`, `codex`, `agy`, or `grok` reviewer lacks a current copy of the skill. The `setup-fork-keeper` Ansible playbook installs it for `claude`.
+
 Two integration styles are supported behind the `Reviewer` interface:
 - **Agent style**: creates `refs/heads/fork-keeper/candidate` in the worktree (resolving any conflicts) and writes `{out}/verdict.json` + `{out}/report.md`.
 - **Read-only JSON-over-stdio style**: inspects the pre-rebased `FORK_KEEPER_CANDIDATE_HEAD` (when clean) and prints a single `verdict.json` object on `stdout`.

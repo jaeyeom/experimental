@@ -42,6 +42,8 @@
     fork_keeper_config_file: "{{ fork_keeper_home }}/.config/fork-keeper/forks.json"
     fork_keeper_log_file: "{{ fork_keeper_home }}/.cache/fork-keeper/cron.log"
     fork_keeper_path: "{{ user_bin_directory }}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    # The agent runs the /fork-keeper skill bundled in the fork-keeper binary
+    # (installed below with `fork-keeper skill install --agent claude`).
     # Replaced per fork: {out} is the agent's output directory and {branch}
     # the fork's default branch.
     fork_keeper_agent:
@@ -51,7 +53,7 @@
       - acceptEdits
       - --allowedTools
       - "Bash,Read,Edit,Write,Glob,Grep,Skill"
-      - "/fork-keeper:fork-keeper sync --out {out} -b {branch}"
+      - "/fork-keeper sync --out {out} -b {branch}"
     fork_keeper_forks:
       - name: emacs-herdr
         repo: jaeyeom/emacs-herdr
@@ -129,6 +131,11 @@
             content: "{{ {'forks': fork_keeper_forks} | to_nice_json(indent=2) }}\n"
             dest: "{{ fork_keeper_config_file }}"
             mode: "0600"
+
+        - name: Install or update the bundled fork-keeper review skill
+          ansible.builtin.command:
+            cmd: "{{ user_bin_directory }}/fork-keeper skill install --agent claude"
+          changed_when: false
 
         - name: Schedule fork-keeper with cron
           ansible.builtin.cron:
