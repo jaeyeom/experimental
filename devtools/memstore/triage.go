@@ -196,11 +196,33 @@ func (s *Service) queryVaultTriage(ctx context.Context, v *Vault, status string)
 	return out, nil
 }
 
+// ApproveTriageOptions customizes ApproveTriageWithOptions.
+type ApproveTriageOptions struct {
+	// TargetVault is the vault the payload is applied to. Empty means the
+	// vault the item was staged in.
+	TargetVault string
+	// Compartment optionally overrides the proposed compartment.
+	Compartment string
+	// Sensitivity optionally overrides the proposed sensitivity.
+	Sensitivity Sensitivity
+}
+
 // ApproveTriage atomically applies a pending triage item's staged payload to
 // canonical tables (entities, facts, note_blocks, episodic_events), marks the
 // item approved, and records revisions and an access_log entry.
 func (s *Service) ApproveTriage(ctx context.Context, vaultName, id, overrideCompartment string, overrideSensitivity Sensitivity, actor Actor) error {
-	v, item, err := s.loadTriageForResolution(ctx, vaultName, id)
+	return s.ApproveTriageWithOptions(ctx, vaultName, id, ApproveTriageOptions{
+		Compartment: overrideCompartment,
+		Sensitivity: overrideSensitivity,
+	}, actor)
+}
+
+// ApproveTriageWithOptions approves a pending triage item staged in
+// sourceVault. When opts.TargetVault names a different vault, the payload is
+// applied there first and the source row is then marked approved; the two
+// commits are not atomic across vault files.
+func (s *Service) ApproveTriageWithOptions(ctx context.Context, sourceVault, id string, opts ApproveTriageOptions, actor Actor) error {
+	src, item, err := s.loadTriageForResolution(ctx, sourceVault, id)
 	if err != nil {
 		return err
 	}
@@ -208,21 +230,9 @@ func (s *Service) ApproveTriage(ctx context.Context, vaultName, id, overrideComp
 		return fmt.Errorf("triage item %q is already %s", id, item.Status)
 	}
 
-	compartment := item.ProposedCompartment
-	if overrideCompartment != "" {
-		compartment = overrideCompartment
-	}
-	sens := item.ProposedSensitivity
-	if overrideSensitivity != "" {
-		sens = overrideSensitivity
-	}
-	if _, err := s.authorize(vaultName, compartment, sens, CapabilityWrite); err != nil {
-		if !s.policy.HasCapability(CapabilityAdmin) {
-			return err
-		}
-		if _, adminErr := s.authorize(vaultName, compartment, sens, CapabilityAdmin); adminErr != nil {
-			return adminErr
-		}
+	plan, err := s.planApproval(sourceVault, item, opts)
+	if err != nil {
+		return err
 	}
 
 	var payload TriagePayload
@@ -230,25 +240,86 @@ func (s *Service) ApproveTriage(ctx context.Context, vaultName, id, overrideComp
 		return fmt.Errorf("parse triage payload %q: %w", id, err)
 	}
 
-	now := v.now().UTC()
-	nowUnix := now.Unix()
+	now := src.now().UTC()
+	if plan.crossVault {
+		if err := s.applyTriageToVault(ctx, plan.dst, payload, item.TargetEntityID, plan.compartment, plan.sens, now, actor); err != nil {
+			return err
+		}
+	}
 
-	tx, err := v.db.BeginTx(ctx, nil)
+	tx, err := src.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin approve triage tx: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after commit
 
-	targetEntityID, err := applyPayloadTx(ctx, tx, payload, item.TargetEntityID, compartment, sens, now, actor)
-	if err != nil {
+	targetEntityID := item.TargetEntityID
+	if !plan.crossVault {
+		if targetEntityID, err = applyPayloadTx(ctx, tx, payload, item.TargetEntityID, plan.compartment, plan.sens, now, actor); err != nil {
+			return err
+		}
+	}
+	if err := markTriageApprovedTx(ctx, tx, id, plan, now, actor); err != nil {
 		return err
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit approve triage: %w", err)
+	}
+	if err := s.logAccess(ctx, src, actor, "approve-triage", targetEntityID); err != nil {
+		return err
+	}
+	if plan.crossVault {
+		return s.logAccess(ctx, plan.dst, actor, "approve-triage", targetEntityID)
+	}
+	return nil
+}
 
+type approvalPlan struct {
+	targetVault string
+	crossVault  bool
+	compartment string
+	sens        Sensitivity
+	dst         *Vault
+}
+
+// planApproval resolves the effective destination and scope for an approval
+// and authorizes it, including the source vault for cross-vault moves.
+func (s *Service) planApproval(sourceVault string, item TriageItem, opts ApproveTriageOptions) (approvalPlan, error) {
+	plan := approvalPlan{
+		targetVault: opts.TargetVault,
+		compartment: item.ProposedCompartment,
+		sens:        item.ProposedSensitivity,
+	}
+	if plan.targetVault == "" {
+		plan.targetVault = sourceVault
+	}
+	plan.crossVault = plan.targetVault != sourceVault
+	if opts.Compartment != "" {
+		plan.compartment = opts.Compartment
+	}
+	if opts.Sensitivity != "" {
+		plan.sens = opts.Sensitivity
+	}
+	if plan.crossVault {
+		// The reviewer must also be allowed to resolve the staged item.
+		if _, err := s.authorizeWriteOrAdmin(sourceVault, item.ProposedCompartment, item.ProposedSensitivity); err != nil {
+			return approvalPlan{}, err
+		}
+	}
+	dst, err := s.authorizeWriteOrAdmin(plan.targetVault, plan.compartment, plan.sens)
+	if err != nil {
+		return approvalPlan{}, err
+	}
+	plan.dst = dst
+	return plan, nil
+}
+
+func markTriageApprovedTx(ctx context.Context, tx *sql.Tx, id string, plan approvalPlan, now time.Time, actor Actor) error {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE triage_inbox
 		SET status = ?, proposed_compartment = ?, proposed_sensitivity = ?, resolved_at = ?
 		WHERE id = ? AND status = ?`,
-		TriageStatusApproved, compartment, string(sens), nowUnix, id, TriageStatusPending,
+		TriageStatusApproved, plan.compartment, string(plan.sens), now.Unix(), id, TriageStatusPending,
 	)
 	if err != nil {
 		return fmt.Errorf("approve triage item %q: %w", id, err)
@@ -256,15 +327,39 @@ func (s *Service) ApproveTriage(ctx context.Context, vaultName, id, overrideComp
 	if n, _ := res.RowsAffected(); n != 1 {
 		return fmt.Errorf("triage item %q is no longer pending", id)
 	}
+	diff := map[string]any{"status": TriageStatusApproved, "compartment": plan.compartment, "sensitivity": string(plan.sens)}
+	if plan.crossVault {
+		diff["targetVault"] = plan.targetVault
+	}
+	return RecordRevision(ctx, tx, "triage_inbox", id, "update", diff, actor.Caller, actor.Reason)
+}
 
-	diff := map[string]any{"status": TriageStatusApproved, "compartment": compartment, "sensitivity": string(sens)}
-	if err := RecordRevision(ctx, tx, "triage_inbox", id, "update", diff, actor.Caller, actor.Reason); err != nil {
+// authorizeWriteOrAdmin allows an action requiring write, falling back to
+// admin when the profile has that capability.
+func (s *Service) authorizeWriteOrAdmin(vaultName, compartment string, sens Sensitivity) (*Vault, error) {
+	v, err := s.authorize(vaultName, compartment, sens, CapabilityWrite)
+	if err == nil {
+		return v, nil
+	}
+	if !s.policy.HasCapability(CapabilityAdmin) {
+		return nil, err
+	}
+	return s.authorize(vaultName, compartment, sens, CapabilityAdmin)
+}
+
+func (s *Service) applyTriageToVault(ctx context.Context, v *Vault, payload TriagePayload, defaultEntityID, compartment string, sens Sensitivity, now time.Time, actor Actor) error {
+	tx, err := v.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin apply triage tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	if _, err := applyPayloadTx(ctx, tx, payload, defaultEntityID, compartment, sens, now, actor); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit approve triage: %w", err)
+		return fmt.Errorf("commit apply triage: %w", err)
 	}
-	return s.logAccess(ctx, v, actor, "approve-triage", targetEntityID)
+	return nil
 }
 
 // RejectTriage marks a pending triage item as rejected and records a revision

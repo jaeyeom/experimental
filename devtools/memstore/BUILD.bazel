@@ -55,6 +55,7 @@ go_test(
         "backup_test.go",
         "config_test.go",
         "contactsbridge_test.go",
+        "entities_list_test.go",
         "entities_test.go",
         "episodic_test.go",
         "facts_test.go",

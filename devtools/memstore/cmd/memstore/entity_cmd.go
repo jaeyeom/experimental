@@ -10,7 +10,7 @@ import (
 
 func (a *app) cmdEntity(args []string) int {
 	if len(args) == 0 {
-		a.errorf("usage: memstore entity put|get ...")
+		a.errorf("usage: memstore entity put|get|list ...")
 		return exitUsage
 	}
 	switch args[0] {
@@ -18,6 +18,8 @@ func (a *app) cmdEntity(args []string) int {
 		return a.cmdEntityPut(args[1:])
 	case "get":
 		return a.cmdEntityGet(args[1:])
+	case "list":
+		return a.cmdEntityList(args[1:])
 	default:
 		a.errorf("unknown entity subcommand %q", args[0])
 		return exitUsage
@@ -124,6 +126,43 @@ func (a *app) cmdEntityGet(args []string) int {
 	}
 	if view.Entity.Summary != "" {
 		fmt.Fprintf(a.stdout, "Summary: %s\n", view.Entity.Summary)
+	}
+	return exitOK
+}
+
+func (a *app) cmdEntityList(args []string) int {
+	fs := a.flags("entity list", "memstore entity list [--vault V] [--kind K] [--compartment C] [--pinned] [--query Q] [--limit N] [--json]")
+	var filter memstore.EntityFilter
+	var opts commonOpts
+	fs.StringVar(&filter.Vault, "vault", "", "vault filter")
+	fs.StringVar(&filter.Kind, "kind", "", "entity kind filter")
+	fs.StringVar(&filter.Compartment, "compartment", "", "compartment filter")
+	fs.BoolVar(&filter.PinnedOnly, "pinned", false, "only pinned entities")
+	fs.StringVar(&filter.Query, "query", "", "case-insensitive substring of id, slug, or title")
+	fs.IntVar(&filter.Limit, "limit", 0, "max entities per vault (default 200)")
+	a.addCommonFlags(fs, &opts)
+	if _, ok := a.parse(fs, args, 0, 0); !ok {
+		return exitUsage
+	}
+
+	svc, actor, code := a.openService(opts)
+	if code != exitOK {
+		return code
+	}
+	defer svc.Close()
+
+	items, err := svc.ListEntities(context.Background(), filter, actor)
+	if err != nil {
+		a.errorf("%v", err)
+		return mapServiceErr(err)
+	}
+	if opts.jsonOut {
+		return a.writeJSON(items)
+	}
+	for _, it := range items {
+		fmt.Fprintf(a.stdout, "%s\t%s\t%s\t[%s/%s]\tfacts=%d notes=%d events=%d\n",
+			it.Vault, it.Entity.ID, it.Entity.Title, it.Entity.DefaultCompartment, it.Entity.Sensitivity,
+			it.FactCount, it.NoteCount, it.EventCount)
 	}
 	return exitOK
 }

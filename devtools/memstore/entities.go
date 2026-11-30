@@ -510,17 +510,24 @@ type rowScanner interface {
 }
 
 func scanEntityRow(s rowScanner) (Entity, error) {
+	return scanEntityRowExtra(s)
+}
+
+// scanEntityRowExtra scans the entity columns followed by any extra
+// destinations for trailing selected columns.
+func scanEntityRowExtra(s rowScanner, extra ...any) (Entity, error) {
 	var e Entity
 	var contactsRef sql.NullString
 	var pinned int
 	var createdUnix, updatedUnix int64
 	var archivedUnix sql.NullInt64
 
-	if err := s.Scan(
+	dest := append([]any{
 		&e.ID, &e.Kind, &e.Slug, &e.Title, &contactsRef,
 		&e.DefaultCompartment, &e.Sensitivity, &e.Summary, &pinned,
 		&createdUnix, &updatedUnix, &archivedUnix,
-	); err != nil {
+	}, extra...)
+	if err := s.Scan(dest...); err != nil {
 		return Entity{}, fmt.Errorf("scan entity row: %w", err)
 	}
 	if contactsRef.Valid {
@@ -579,6 +586,126 @@ func loadAliases(ctx context.Context, db dbQuerier, entityID string) ([]string, 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate aliases: %w", err)
+	}
+	return out, nil
+}
+
+// DefaultEntityListLimit is the per-vault row cap used when
+// EntityFilter.Limit is not positive.
+const DefaultEntityListLimit = 200
+
+// EntityFilter selects entities in ListEntities.
+type EntityFilter struct {
+	Vault       string
+	Kind        string
+	Compartment string
+	PinnedOnly  bool
+	// Query is an optional case-insensitive substring filter on id, slug, or
+	// title. It is never written to the access log.
+	Query string
+	// Limit caps results per vault; DefaultEntityListLimit when <= 0.
+	Limit int
+}
+
+// EntityListItem is one ListEntities result with profile-scoped counts.
+type EntityListItem struct {
+	Vault      string   `json:"vault"`
+	Entity     Entity   `json:"entity"`
+	Aliases    []string `json:"aliases,omitempty"`
+	FactCount  int      `json:"factCount"`
+	NoteCount  int      `json:"noteCount"`
+	EventCount int      `json:"eventCount"`
+}
+
+// ListEntities returns non-archived entities across permitted vaults, limited
+// to the profile's compartments and sensitivity, with alias, active fact,
+// note block, and event counts that only include permitted rows. It writes
+// one content-free access_log row per queried vault.
+func (s *Service) ListEntities(ctx context.Context, filter EntityFilter, actor Actor) ([]EntityListItem, error) {
+	if !s.policy.HasCapability(CapabilityRead) {
+		return nil, fmt.Errorf("%w: profile lacks read capability", ErrForbidden)
+	}
+	vaultNames, err := s.targetVaults(filter.Vault)
+	if err != nil {
+		return nil, err
+	}
+	out := []EntityListItem{}
+	for _, vaultName := range vaultNames {
+		v := s.vaults[vaultName]
+		items, err := s.queryVaultEntities(ctx, v, filter)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].Vault = vaultName
+		}
+		out = append(out, items...)
+		if err := s.logAccess(ctx, v, actor, "entity.list", ""); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) queryVaultEntities(ctx context.Context, v *Vault, filter EntityFilter) ([]EntityListItem, error) {
+	compsJSON, sensJSON, err := s.allowedScopeJSON()
+	if err != nil {
+		return nil, err
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = DefaultEntityListLimit
+	}
+	pinned := 0
+	if filter.PinnedOnly {
+		pinned = 1
+	}
+	like := "%" + escapeLike(strings.ToLower(filter.Query)) + "%"
+	rows, err := v.db.QueryContext(ctx,
+		`SELECT e.id, e.kind, e.slug, e.title, e.contacts_ref, e.default_compartment, e.sensitivity, e.summary, e.pinned_l1, e.created_at, e.updated_at, e.archived_at,
+			(SELECT COUNT(*) FROM facts f WHERE f.entity_id = e.id AND f.superseded_by IS NULL
+				AND f.compartment IN (SELECT value FROM json_each(?1)) AND f.sensitivity IN (SELECT value FROM json_each(?2))),
+			(SELECT COUNT(*) FROM note_blocks n WHERE n.entity_id = e.id
+				AND n.compartment IN (SELECT value FROM json_each(?1)) AND n.sensitivity IN (SELECT value FROM json_each(?2))),
+			(SELECT COUNT(*) FROM episodic_events ev WHERE ev.entity_id = e.id
+				AND ev.compartment IN (SELECT value FROM json_each(?1)) AND ev.sensitivity IN (SELECT value FROM json_each(?2)))
+		FROM entities e
+		WHERE e.archived_at IS NULL
+		  AND e.default_compartment IN (SELECT value FROM json_each(?1))
+		  AND e.sensitivity IN (SELECT value FROM json_each(?2))
+		  AND (?3 = '' OR e.kind = ?3)
+		  AND (?4 = '' OR e.default_compartment = ?4)
+		  AND (?5 = 0 OR e.pinned_l1 = 1)
+		  AND (?6 = '%%' OR lower(e.id) LIKE ?6 ESCAPE '\' OR lower(e.slug) LIKE ?6 ESCAPE '\' OR lower(e.title) LIKE ?6 ESCAPE '\')
+		ORDER BY e.pinned_l1 DESC, e.kind ASC, e.slug ASC
+		LIMIT ?7`,
+		compsJSON, sensJSON, filter.Kind, filter.Compartment, pinned, like, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query entities: %w", err)
+	}
+	defer rows.Close()
+
+	out := []EntityListItem{}
+	for rows.Next() {
+		var it EntityListItem
+		e, err := scanEntityRowExtra(rows, &it.FactCount, &it.NoteCount, &it.EventCount)
+		if err != nil {
+			return nil, fmt.Errorf("scan entity: %w", err)
+		}
+		it.Entity = e
+		out = append(out, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate entities: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close entity rows: %w", err)
+	}
+	for i := range out {
+		if out[i].Aliases, err = loadAliases(ctx, v.db, out[i].Entity.ID); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

@@ -64,10 +64,11 @@ func (a *app) cmdTriageList(args []string) int {
 }
 
 func (a *app) cmdTriageApprove(args []string) int {
-	fs := a.flags("triage approve", "memstore triage approve <id> [--vault V] [--compartment C] [--sensitivity S] [--json]")
-	var vaultName, compartment, sensitivity string
+	fs := a.flags("triage approve", "memstore triage approve <id> [--vault V] [--target-vault V] [--compartment C] [--sensitivity S] [--json]")
+	var vaultName, targetVault, compartment, sensitivity string
 	var opts commonOpts
 	fs.StringVar(&vaultName, "vault", "", "vault name (optional if unique)")
+	fs.StringVar(&targetVault, "target-vault", "", "apply the payload to this vault instead of the staging vault")
 	fs.StringVar(&compartment, "compartment", "", "override compartment")
 	fs.StringVar(&sensitivity, "sensitivity", "", "override sensitivity")
 	a.addCommonFlags(fs, &opts)
@@ -93,12 +94,20 @@ func (a *app) cmdTriageApprove(args []string) int {
 		vaultName = resolved
 	}
 
-	if err := svc.ApproveTriage(ctx, vaultName, id, compartment, memstore.Sensitivity(sensitivity), actor); err != nil {
+	if err := svc.ApproveTriageWithOptions(ctx, vaultName, id, memstore.ApproveTriageOptions{
+		TargetVault: targetVault,
+		Compartment: compartment,
+		Sensitivity: memstore.Sensitivity(sensitivity),
+	}, actor); err != nil {
 		a.errorf("%v", err)
 		return mapServiceErr(err)
 	}
 	if opts.jsonOut {
-		return a.writeJSON(map[string]string{"id": id, "vault": vaultName, "status": memstore.TriageStatusApproved})
+		out := map[string]string{"id": id, "vault": vaultName, "status": memstore.TriageStatusApproved}
+		if targetVault != "" {
+			out["targetVault"] = targetVault
+		}
+		return a.writeJSON(out)
 	}
 	fmt.Fprintf(a.stdout, "approved %s (%s)\n", id, vaultName)
 	return exitOK

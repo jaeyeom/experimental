@@ -569,3 +569,47 @@ func TestCLIAgeAndBackup(t *testing.T) {
 		t.Errorf("backup file: %v %v", fi, err)
 	}
 }
+
+func TestCLIEntityListAndTriageTargetVault(t *testing.T) {
+	_, env := setupTestCLI(t)
+	for _, v := range []string{"work", "personal"} {
+		if code, _, errOut := runCLI(env, "init", "--vault", v); code != exitOK {
+			t.Fatalf("init %s exit=%d, stderr=%s", v, code, errOut)
+		}
+	}
+
+	srcDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(srcDir, "people"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "people", "dan.md"), []byte("---\ntitle: Dan Doe\n---\n\n# Dan Doe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(env, "import-aside", "--src", srcDir, "--vault", "personal", "--json")
+	if code != exitOK {
+		t.Fatalf("import-aside exit=%d, stderr=%s", code, errOut)
+	}
+	var rep memstore.ImportReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || len(rep.TriageIDs) != 1 {
+		t.Fatalf("unexpected import report: %s (%v)", out, err)
+	}
+
+	if code, _, errOut := runCLI(env, "triage", "approve", rep.TriageIDs[0], "--target-vault", "work", "--compartment", "engineering", "--json"); code != exitOK {
+		t.Fatalf("triage approve --target-vault exit=%d, stderr=%s", code, errOut)
+	}
+
+	code, out, errOut = runCLI(env, "entity", "list", "--vault", "work", "--query", "dan", "--json")
+	if code != exitOK {
+		t.Fatalf("entity list exit=%d, stderr=%s", code, errOut)
+	}
+	var items []memstore.EntityListItem
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("unmarshal entity list: %v (%s)", err, out)
+	}
+	if len(items) != 1 || items[0].Vault != "work" || items[0].Entity.Title != "Dan Doe" {
+		t.Fatalf("unexpected entity list: %+v", items)
+	}
+	if code, out, _ := runCLI(env, "entity", "list", "--vault", "personal", "--json"); code != exitOK || strings.Contains(out, "Dan Doe") {
+		t.Fatalf("entity leaked into personal vault: code=%d out=%s", code, out)
+	}
+}
