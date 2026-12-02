@@ -1,8 +1,11 @@
 package slackwatch
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
+
+	"github.com/chorong-sh/chorong/pkg/sqlitedb"
 )
 
 func TestOpenStoreIdempotentAndWAL(t *testing.T) {
@@ -123,5 +126,50 @@ VALUES (1, 'C1', '1.0', 'thread', 'manual', 0)`); err != nil {
 	}
 	if n != 0 {
 		t.Errorf("watch_posts = %d after deleting the watch, want 0", n)
+	}
+}
+
+// TestMigrateFromPreviousHead guards against inserting a migration
+// mid-list: a database at the previous head (version 21, before the
+// outcome columns) must upgrade to the latest version.
+func TestMigrateFromPreviousHead(t *testing.T) {
+	const prevHead = 21
+	path := filepath.Join(t.TempDir(), "slackwatch.db")
+	db, err := sqlitedb.Open(path, "_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < prevHead; i++ {
+		if _, err := db.Exec(migrations[i]); err != nil {
+			t.Fatalf("seed migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, prevHead)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`SELECT outcome FROM inbound`); err == nil {
+		t.Fatalf("version %d schema already has outcome; a migration was inserted before the previous head", prevHead)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatalf("upgrade from version %d: %v", prevHead, err)
+	}
+	defer s.Close()
+	if _, err := s.DB().Exec(`SELECT outcome, outcome_note, outcome_at, notified FROM inbound`); err != nil {
+		t.Errorf("inbound columns after upgrade: %v", err)
+	}
+	if _, err := s.DB().Exec(`SELECT stuck_notified FROM outbox`); err != nil {
+		t.Errorf("outbox.stuck_notified after upgrade: %v", err)
+	}
+	var v int
+	if err := s.DB().QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if v != len(migrations) {
+		t.Errorf("user_version = %d, want %d", v, len(migrations))
 	}
 }
