@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -275,5 +277,23 @@ func TestGateAndPlanSetUsageErrors(t *testing.T) {
 		if code := h.run("", args...); code != exitUsage {
 			t.Errorf("%v: exit %d, want 64; stderr=%s", args, code, h.stderr.String())
 		}
+	}
+}
+
+func TestDoctorDataDirCheck(t *testing.T) {
+	good := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", good)
+	checks := checkDataDir(context.Background(), true)
+	if len(checks) != 1 || checks[0].Status != toolcli.StatusOK {
+		t.Fatalf("writable data dir checks = %+v, want 1 ok", checks)
+	}
+	file := filepath.Join(good, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", file)
+	checks = checkDataDir(context.Background(), true)
+	if len(checks) != 1 || checks[0].Status != toolcli.StatusFail {
+		t.Fatalf("bad data dir checks = %+v, want 1 fail", checks)
 	}
 }

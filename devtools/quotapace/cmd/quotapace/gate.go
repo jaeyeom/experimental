@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jaeyeom/experimental/devtools/quotapace"
@@ -25,7 +24,7 @@ func runGate(args []string, store quotapace.Store, e env) (int, error) {
 	asJSON := fs.Bool("json", false, "print gate result as JSON")
 	watch := fs.Bool("watch", false, "poll periodically and notify when gap crosses --min-gap")
 	everyFlag := fs.String("every", "1m", "poll interval in --watch mode")
-	notifyCmd := fs.String("notify-cmd", "", "command run on crossing with gate JSON on stdin (default $QUOTAPACE_NOTIFY_CMD)")
+	notifyCmd := fs.String("notify-cmd", "", "command run on crossing with gate JSON on stdin; split like a shell with quotes, but no shell is run (default $QUOTAPACE_NOTIFY_CMD)")
 	if err := parse(fs, args); err != nil {
 		return 0, err
 	}
@@ -77,11 +76,10 @@ func runGate(args []string, store quotapace.Store, e env) (int, error) {
 		return res.Exit, nil
 	}
 
-	cmd := *notifyCmd
-	if cmd == "" {
-		cmd = e.getenv("QUOTAPACE_NOTIFY_CMD")
+	argv, err := notifyArgv(*notifyCmd, e)
+	if err != nil {
+		return 0, err
 	}
-	argv := strings.Fields(cmd)
 	return watchGate(store, opts, every, argv, *asJSON, e)
 }
 

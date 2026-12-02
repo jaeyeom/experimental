@@ -16,8 +16,21 @@ func newQuotapaceTool() toolcli.Tool {
 		ModulePath:             "github.com/jaeyeom/experimental",
 		MainPackage:            "github.com/jaeyeom/experimental/devtools/quotapace/cmd/quotapace",
 		SkillText:              skillText,
-		ExtraDoctorCheckGroups: []toolcli.DoctorCheckGroup{checkScheduleResets},
+		ExtraDoctorCheckGroups: []toolcli.DoctorCheckGroup{checkDataDir, checkScheduleResets},
 	}
+}
+
+// checkDataDir verifies the data directory exists and is writable, or can be
+// created.
+func checkDataDir(_ context.Context, _ bool) []toolcli.CheckResult {
+	dir, err := quotapace.DataDir(os.Getenv)
+	if err != nil {
+		return []toolcli.CheckResult{{Name: "data-dir", Status: toolcli.StatusFail, Detail: err.Error(), Hint: "set HOME or XDG_DATA_HOME"}}
+	}
+	if err := quotapace.CheckWritable(dir); err != nil {
+		return []toolcli.CheckResult{{Name: "data-dir", Status: toolcli.StatusFail, Detail: fmt.Sprintf("%s: %v", dir, err), Hint: "fix permissions or set XDG_DATA_HOME"}}
+	}
+	return []toolcli.CheckResult{{Name: "data-dir", Status: toolcli.StatusOK, Detail: dir + " is writable"}}
 }
 
 func checkScheduleResets(_ context.Context, _ bool) []toolcli.CheckResult {

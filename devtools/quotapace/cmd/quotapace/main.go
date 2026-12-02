@@ -55,7 +55,8 @@ const usage = `usage: quotapace [dashboard] [--profile P] [--window W] [--recent
        quotapace status [--profile P] [--json] [--recent 6h] [--stale 6h]
        quotapace report [--profile P] [--window W] [--json] [--recent 6h] [--stale 6h]
        quotapace check  [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD] [--recent 6h]
-       quotapace gate   --profile P [--window 7d] [--min-gap N] [--against line|amber] [--stale 6h] [--json] [--watch --every 1m --notify-cmd CMD]`
+       quotapace gate   --profile P [--window 7d] [--min-gap N] [--against line|amber] [--min-gap-line X] [--min-gap-amber Y] [--reopen-gap N]
+                        [--recent 6h] [--stale 6h] [--json] [--watch --every 1m --notify-cmd CMD]`
 
 // errUsage marks an error that exits 64.
 var errUsage = errors.New("usage")

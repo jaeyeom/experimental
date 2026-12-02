@@ -246,7 +246,7 @@ func runCheck(args []string, store quotapace.Store, e env) (int, error) {
 	fs := newFlags("check", e)
 	v := addViewFlags(fs, false)
 	repeat := fs.String("repeat", "6h", "notify an unchanged problem again after this long; 0 never")
-	notifyCmd := fs.String("notify-cmd", "", "command run with the problems on stdin; split on spaces, no shell (default $QUOTAPACE_NOTIFY_CMD)")
+	notifyCmd := fs.String("notify-cmd", "", "command run with the problems on stdin; split like a shell with quotes, but no shell is run (default $QUOTAPACE_NOTIFY_CMD)")
 	if err := parse(fs, args); err != nil {
 		return 0, err
 	}
@@ -257,6 +257,10 @@ func runCheck(args []string, store quotapace.Store, e env) (int, error) {
 			return 0, usageErr("--repeat: %v", err)
 		}
 		every = d
+	}
+	argv, err := notifyArgv(*notifyCmd, e)
+	if err != nil {
+		return 0, err
 	}
 	now := e.now()
 	snap, err := v.snapshot(store, now)
@@ -273,11 +277,7 @@ func runCheck(args []string, store quotapace.Store, e env) (int, error) {
 	}
 	text := strings.Join(res.Problems, "\n") + "\n"
 	fmt.Fprint(e.stdout, text)
-	cmd := *notifyCmd
-	if cmd == "" {
-		cmd = e.getenv("QUOTAPACE_NOTIFY_CMD")
-	}
-	if argv := strings.Fields(cmd); len(argv) > 0 {
+	if len(argv) > 0 {
 		if err := e.notify(argv, text); err != nil {
 			return 0, err
 		}

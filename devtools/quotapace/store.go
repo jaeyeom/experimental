@@ -151,11 +151,25 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", filepath.Base(path), err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	tmp := f.Name()
+	_, err = f.Write(append(data, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		// CreateTemp already uses 0o600; chmod keeps that explicit.
+		err = os.Chmod(tmp, 0o600)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("replace %s: %w", filepath.Base(path), err)
 	}
 	return nil
@@ -324,4 +338,36 @@ func latestOf(readings []Reading, window string) *Reading {
 		}
 	}
 	return latest
+}
+
+// CheckWritable reports whether dir can hold state: an existing dir must
+// accept a new file, and a missing one must be creatable. It leaves no trace.
+func CheckWritable(dir string) error {
+	probe := dir
+	for {
+		info, err := os.Stat(probe)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("%s is not a directory", probe)
+			}
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("stat %s: %w", probe, err)
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return fmt.Errorf("stat %s: %w", probe, err)
+		}
+		probe = parent
+	}
+	f, err := os.CreateTemp(probe, ".quotapace-probe-*")
+	if err != nil {
+		return fmt.Errorf("create probe file: %w", err)
+	}
+	_ = f.Close()
+	if err := os.Remove(f.Name()); err != nil {
+		return fmt.Errorf("remove probe file: %w", err)
+	}
+	return nil
 }

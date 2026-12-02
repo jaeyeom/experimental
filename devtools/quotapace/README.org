@@ -129,6 +129,9 @@ Windows and durations take whole days (~7d~), a Go duration (~5h~,
   the reading's reset time; without ~--reset~, the latest reading's
   reset time is used. When the configured reset and the reading's
   reset disagree by more than an hour, ~status~ and ~doctor~ warn.
+- ~doctor~ :: besides the standard checks, ~quotapace doctor~ verifies
+  that the data directory is writable (or can be created) and reports
+  schedule/reset disagreements.
 - ~status~ :: one line per window, such as
   ~7d 31% (on track 33%) green, projected 91%~. Without ~--profile~
   every profile is shown, each line prefixed by the profile.
@@ -138,8 +141,11 @@ Windows and durations take whole days (~7d~), a Go duration (~5h~,
   problem and runs the notify command once with those lines on
   standard input. It does so only when a state changed, or after
   ~--repeat~ (default 6h, ~0~ never). The notify command comes from
-  ~--notify-cmd~ or ~QUOTAPACE_NOTIFY_CMD~. It is split on spaces and
-  run without a shell, with a 30-second limit.
+  ~--notify-cmd~ or ~QUOTAPACE_NOTIFY_CMD~. It is split into words with
+  shell-style quoting (single quotes, double quotes, backslash escapes;
+  for example ~mail -s "quota alert" you@example.com~) and run without
+  a shell, with a 30-second limit. Unbalanced quotes are a usage error
+  (exit 64). ~gate --watch --notify-cmd~ parses the command the same way.
 - ~gate~ :: fail-closed headroom gate for loops and scripts. It reads
   only the given ~--profile~ and computes ~gap = plan_line_now -
   percent_now~ where ~plan_line_now~ is the plan line at the time of

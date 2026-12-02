@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -474,5 +475,68 @@ func TestParseDuration(t *testing.T) {
 	}
 	if err := CheckProfileName("a/b"); err == nil {
 		t.Error("profile a/b accepted")
+	}
+}
+
+func TestWriteJSONConcurrentWriters(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", "plans.json")
+	var wg sync.WaitGroup
+	for i := range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := writeJSON(path, map[string]any{"n": i, "pad": strings.Repeat("x", 1<<16)}); err != nil {
+				t.Errorf("writeJSON: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("final file is not valid JSON: %v", err)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 {
+		t.Errorf("leftover files: %v", entries)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestWriteJSONCleansUpOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plans.json")
+	if err := os.Mkdir(path, 0o700); err != nil { // rename onto a directory fails
+		t.Fatal(err)
+	}
+	if err := writeJSON(path, map[string]int{"a": 1}); err == nil {
+		t.Fatal("want error")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("temp file left behind: %v", entries)
+	}
+}
+
+func TestCheckWritable(t *testing.T) {
+	dir := t.TempDir()
+	if err := CheckWritable(filepath.Join(dir, "a", "b")); err != nil {
+		t.Errorf("creatable dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a")); err == nil {
+		t.Error("probe created directories")
+	}
+	file := filepath.Join(dir, "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckWritable(file); err == nil {
+		t.Error("file as data dir should fail")
 	}
 }
