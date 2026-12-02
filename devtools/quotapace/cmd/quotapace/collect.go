@@ -19,7 +19,7 @@ type collectClaudeOpts struct {
 }
 
 func runCollectClaude(args []string, store quotapace.Store, e env) (int, error) {
-	opts, err := parseCollectClaudeOpts(args, e)
+	opts, err := parseCollectClaudeOpts("claude", args, e)
 	if err != nil {
 		return 0, err
 	}
@@ -36,8 +36,8 @@ func runCollectClaude(args []string, store quotapace.Store, e env) (int, error) 
 	return writeClaudeOutput(data, opts.format, e)
 }
 
-func parseCollectClaudeOpts(args []string, e env) (collectClaudeOpts, error) {
-	fs := newFlags("collect claude", e)
+func parseCollectClaudeOpts(name string, args []string, e env) (collectClaudeOpts, error) {
+	fs := newFlags("collect "+name, e)
 	wantJSON := fs.Bool("json", false, "print raw JSON instead of the human-readable summary")
 	wantJSONL := fs.Bool("jsonl", false, "print JSON lines for quotapace record --stdin")
 	wantQuotapace := fs.Bool("quotapace", false, "alias for --jsonl")

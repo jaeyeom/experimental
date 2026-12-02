@@ -4,6 +4,8 @@
 //	quotapace
 //	quotapace dashboard [--profile P] [--recent D] [--stale D] [--watch D]
 //	quotapace collect claude [--json | --jsonl] [--profile P [--auto-start]]
+//	quotapace collect NAME [--jsonl] [--profile P [--auto-start]]
+//	quotapace collect --list
 //	quotapace record --profile P --window 7d --percent 27 --resets-in 6d5h
 //	quotapace plan start --profile P --window 7d [--baseline 27 --at T]
 //	quotapace plan set --profile P --window 7d [--reset "Thu 15:00"] [--tz Area/City] --rate R [--offset O]
@@ -43,6 +45,8 @@ const (
 
 const usage = `usage: quotapace [dashboard] [--profile P] [--window W] [--recent 6h] [--stale 6h] [--watch D]
        quotapace collect claude [--json | --jsonl] [--profile P [--auto-start]]
+       quotapace collect NAME [--jsonl] [--profile P [--auto-start]]   (runs quotapace-collect-NAME from PATH)
+       quotapace collect --list
        quotapace record --profile P --window W --percent N (--resets-in D | --resets-at T) [--source S] [--at T] [--auto-start]
        quotapace record --profile P [--stdin] [--format jsonl|claude-usage] [--auto-start] < input
        quotapace plan start --profile P --window W [--baseline N [--at T]] [--resets-at T | --resets-in D]
@@ -134,13 +138,16 @@ func dispatch(args []string, store quotapace.Store, e env) (int, error) {
 
 func dispatchCollect(args []string, store quotapace.Store, e env) (int, error) {
 	if len(args) < 1 {
-		return 0, fmt.Errorf("%w: collect needs a collector name (such as claude)", errUsage)
+		return 0, fmt.Errorf("%w: collect needs a collector name (such as claude) or --list", errUsage)
 	}
-	switch args[0] {
+	name := args[0]
+	switch name {
+	case "--list", "-list":
+		return listCollectors(args[1:], e)
 	case "claude":
 		return runCollectClaude(args[1:], store, e)
 	default:
-		return 0, fmt.Errorf("%w: unknown collector %q (want claude)", errUsage, args[0])
+		return runCollectPlugin(name, args[1:], store, e)
 	}
 }
 

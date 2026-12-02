@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "collect.go",
+        "collect_plugin.go",
         "dashboard.go",
         "gate.go",
         "main.go",
@@ -33,6 +34,7 @@ go_test(
     name = "go_default_test",
     size = "small",
     srcs = [
+        "collect_plugin_test.go",
         "collect_test.go",
         "gate_test.go",
         "main_test.go",

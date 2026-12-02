@@ -68,6 +68,8 @@ limit, the actual reading, and its state.
 #+BEGIN_EXAMPLE
 quotapace [dashboard] [--profile P] [--window W] [--recent 6h] [--stale 6h] [--watch D]
 quotapace collect claude [--json | --jsonl] [--profile P [--auto-start]]
+quotapace collect NAME [--jsonl] [--profile P [--auto-start]]
+quotapace collect --list
 quotapace record --profile P --window W --percent N (--resets-in D | --resets-at T) [--source S] [--at T] [--auto-start]
 quotapace record --profile P [--stdin] [--format jsonl|claude-usage] [--auto-start] < input
 quotapace plan start --profile P --window W [--baseline N [--at T]] [--resets-at T | --resets-in D]
@@ -97,6 +99,10 @@ Windows and durations take whole days (~7d~), a Go duration (~5h~,
   for ~record --stdin~; ~--quotapace~ is an alias). When ~--profile P~
   is passed, it also records the windows into that profile's log
   (with optional ~--auto-start~).
+- ~collect NAME~ :: runs the external collector
+  ~quotapace-collect-NAME~ found on ~PATH~ (see Plugin collectors) and
+  takes the same ~--jsonl~, ~--profile~, and ~--auto-start~ options.
+  ~collect --list~ prints ~claude~ and every plugin found on ~PATH~.
 - ~record~ :: appends a reading. Without ~--percent~ it reads standard
   input: JSON lines (~window~, ~percent~, ~resetsAt~ or ~resetsIn~, and
   optionally ~profile~, ~at~, ~source~), or with ~--format claude-usage~
@@ -255,7 +261,41 @@ feed readings into the same log:
   key login, returns exit code 2 with a non-subscription message.
 - Antigravity CLI (~agy~) :: read the percent and the time to reset
   from its usage display and pass them to ~record~ with ~--percent~
-  and ~--resets-in~. There is no collector for it yet.
+  and ~--resets-in~, or write a plugin collector (below).
+
+** Plugin collectors
+
+~quotapace collect NAME~ for any name other than ~claude~ runs
+~quotapace-collect-NAME~ from ~PATH~. NAME must match
+~[a-z0-9][a-z0-9-]*~ (a bad name is a usage error, exit 64, as is a
+name with no executable on ~PATH~). The plugin is run directly, with
+no arguments and no shell, under a 60 second timeout. It is an
+executable you chose to install, so it runs with your privileges and
+environment.
+
+- stdout :: JSON lines in the format ~record --stdin~ accepts
+  (~window~, ~percent~, ~resetsAt~ or ~resetsIn~, optional ~profile~,
+  ~at~, ~source~), at most 1 MiB. Missing ~profile~ defaults to
+  ~--profile~, ~source~ to ~plugin:NAME~.
+- stderr :: diagnostics, forwarded to quotapace's stderr.
+- exit code :: 0 on success. 2 means no usage data and is propagated
+  as exit 2. Anything else, output that is not valid readings, or
+  empty output is an error (exit 70).
+
+quotapace validates the lines, records them when ~--profile~ is given
+(with optional ~--auto-start~), and prints a summary, or with ~--jsonl~
+the plugin's lines unchanged. ~--json~ is only for ~claude~.
+
+Minimal example for any agent, saved as an executable
+~quotapace-collect-codex~ on ~PATH~:
+
+#+BEGIN_SRC sh
+#!/bin/sh
+# Print this agent's usage as JSON lines.
+echo '{"window":"7d","percent":27,"resetsIn":"6d5h"}'
+#+END_SRC
+
+Then ~quotapace collect codex --profile codex --auto-start~.
 
 When the CLI and the vendor's usage page disagree by a steady amount,
 set the profile's offset with ~plan start --offset~.
