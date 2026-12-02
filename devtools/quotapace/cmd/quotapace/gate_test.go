@@ -21,7 +21,7 @@ func TestPlanSetAndGateCLI(t *testing.T) {
 	h.must(0, "", "record", "--profile", "work", "--window", "7d", "--percent", "33.3", "--resets-at", "2026-11-19T15:00:00Z", "--at", "2026-11-14T22:00:00Z", "--source", "claude-usage")
 
 	out := h.must(0, "", "gate", "--profile", "work", "--window", "7d", "--min-gap", "4.2")
-	if out != "gap=4.2 line=37.5 used=33.3 (7d, profile work, reading 3m old)\n" {
+	if !strings.HasPrefix(out, "gap=4.2 line=37.5 used=33.3 (7d, profile work, reading 3m old)") {
 		t.Fatalf("gate out = %q", out)
 	}
 
@@ -39,7 +39,7 @@ func TestPlanSetAndGateCLI(t *testing.T) {
 
 	// --against amber uses amber line (37.5 + 5 = 42.5 -> gap = 9.2).
 	amberOut := h.must(0, "", "gate", "--profile", "work", "--window", "7d", "--min-gap", "9.2", "--against", "amber")
-	if amberOut != "gap=9.2 amber=42.5 used=33.3 (7d, profile work, reading 3m old)\n" {
+	if !strings.HasPrefix(amberOut, "gap=9.2 amber=42.5 used=33.3 (7d, profile work, reading 3m old)") {
 		t.Fatalf("gate --against amber out = %q", amberOut)
 	}
 	amberFail := h.must(1, "", "gate", "--profile", "work", "--window", "7d", "--min-gap", "9.5", "--against", "amber")

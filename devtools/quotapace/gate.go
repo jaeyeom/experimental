@@ -1,7 +1,12 @@
 package quotapace
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -19,6 +24,24 @@ type GateOptions struct {
 	MinGap  float64
 	Stale   time.Duration
 	Against string
+	// MinGapLine and MinGapAmber, when either is set, replace MinGap and
+	// Against: the gate is open only when every given threshold holds.
+	MinGapLine  *float64
+	MinGapAmber *float64
+	// Recent is the span for the recent pace behind HoursUntilClosed.
+	Recent time.Duration
+	// ReopenGap, when positive, makes a closed gate reopen only when every
+	// gap is at least this much above its threshold. The last state is kept
+	// with the profile.
+	ReopenGap float64
+}
+
+// GateCheck is one threshold of a gate and whether it held.
+type GateCheck struct {
+	Against string  `json:"against"`
+	Gap     float64 `json:"gap"`
+	MinGap  float64 `json:"minGap"`
+	Pass    bool    `json:"pass"`
 }
 
 // GateResult is the outcome of Gate, serialized by `quotapace gate --json`.
@@ -36,6 +59,14 @@ type GateResult struct {
 	AgeSeconds *int64     `json:"ageSeconds"`
 	Exit       int        `json:"exit"`
 	Reason     string     `json:"reason,omitempty"`
+
+	// Checks lists every threshold when --min-gap-line or --min-gap-amber is
+	// given; Failed names the ones that did not hold.
+	Checks []GateCheck `json:"checks,omitempty"`
+	Failed []string    `json:"failed,omitempty"`
+	// HoursUntilClosed is the estimated hours until the gate closes at the
+	// current pace: 0 when closed, nil for never or when unavailable.
+	HoursUntilClosed *float64 `json:"hoursUntilClosed"`
 
 	used float64
 }
@@ -55,6 +86,8 @@ func (s Store) Gate(o GateOptions, now time.Time) (GateResult, error) {
 	if err != nil {
 		return res, err
 	}
+	thresholds, combined := o.thresholds(against)
+	against = thresholds[0].against
 	res.Against = against
 	if err := CheckProfileName(o.Profile); err != nil {
 		return res, err
@@ -92,7 +125,136 @@ func (s Store) Gate(o GateOptions, now time.Time) (GateResult, error) {
 		res.Reason = "no plan"
 		return res, nil
 	}
-	return evaluateGate(res, plan, *latest, o.MinGap, o.Stale, against, now), nil
+	reopen, err := s.reopenMargin(o)
+	if err != nil {
+		return res, err
+	}
+	res = evaluateGate(res, plan, *latest, thresholds, reopen, combined, o.Stale, now)
+	if res.Exit == 0 || res.Exit == 1 {
+		res.HoursUntilClosed = hoursUntilClosed(res, plan, readings, prof.Offset, thresholds, o.Recent)
+		if o.ReopenGap > 0 {
+			if err := s.saveGateOpen(o.Profile, o.Window, res.Exit == 0); err != nil {
+				return res, err
+			}
+		}
+	}
+	return res, nil
+}
+
+// thresholds is the list of thresholds to hold and whether it is the
+// combined form (--min-gap-line/--min-gap-amber).
+func (o GateOptions) thresholds(against string) ([]gateThreshold, bool) {
+	if o.MinGapLine == nil && o.MinGapAmber == nil {
+		return []gateThreshold{{against, o.MinGap}}, false
+	}
+	var ts []gateThreshold
+	if o.MinGapLine != nil {
+		ts = append(ts, gateThreshold{AgainstLine, *o.MinGapLine})
+	}
+	if o.MinGapAmber != nil {
+		ts = append(ts, gateThreshold{AgainstAmber, *o.MinGapAmber})
+	}
+	return ts, true
+}
+
+// reopenMargin is how far above its thresholds the gap must be to open now.
+func (s Store) reopenMargin(o GateOptions) (float64, error) {
+	if o.ReopenGap <= 0 {
+		return 0, nil
+	}
+	wasOpen, err := s.gateWasOpen(o.Profile, o.Window)
+	if err != nil || wasOpen {
+		return 0, err
+	}
+	return o.ReopenGap, nil
+}
+
+type gateThreshold struct {
+	against string
+	minGap  float64
+}
+
+func (t gateThreshold) target(line, amberLine float64) float64 {
+	if t.against == AgainstAmber {
+		return amberLine
+	}
+	return line
+}
+
+type gateState struct {
+	Open bool `json:"open"`
+}
+
+func (s Store) gateStatePath(profile, window string) string {
+	return filepath.Join(s.profileDir(profile), "gate-"+window+".json")
+}
+
+// gateWasOpen is the last recorded gate state; a gate never recorded counts as open.
+func (s Store) gateWasOpen(profile, window string) (bool, error) {
+	data, err := os.ReadFile(s.gateStatePath(profile, window))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read gate state: %w", err)
+	}
+	var st gateState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return false, fmt.Errorf("decode gate state: %w", err)
+	}
+	return st.Open, nil
+}
+
+func (s Store) saveGateOpen(profile, window string, open bool) error {
+	return writeJSON(s.gateStatePath(profile, window), gateState{Open: open})
+}
+
+// hoursUntilClosed estimates when the first threshold fails, assuming usage
+// keeps the pace Project uses for "Hours until 100%" and the plan line keeps
+// its course until the window resets. Nil means never.
+func hoursUntilClosed(res GateResult, plan Plan, readings []Reading, offset float64, ts []gateThreshold, recent time.Duration) *float64 {
+	if res.Exit == 1 {
+		return ptr(0)
+	}
+	pr, ok := Project(plan, readings, offset, recent)
+	if !ok {
+		return nil
+	}
+	current := pr.PaceSoFar
+	if pr.PaceRecent != nil {
+		current = *pr.PaceRecent
+	}
+	at := pr.At
+	remaining := plan.ResetsAt.Sub(at)
+	gaps := func(h float64) []float64 {
+		t := at.Add(time.Duration(h * float64(time.Hour)))
+		line := plan.OnTrack(t)
+		out := make([]float64, len(ts))
+		for i, th := range ts {
+			out[i] = th.target(line, line+plan.Amber) - (res.used + current*h) - th.minGap
+		}
+		return out
+	}
+	const step = 1.0 / 60
+	prev := gaps(0)
+	for h := step; h <= remaining.Hours()+step; h += step {
+		cur := gaps(h)
+		best := -1.0
+		for i := range cur {
+			if cur[i] < 0 && prev[i] >= 0 {
+				// Linear within a step.
+				frac := prev[i] / (prev[i] - cur[i])
+				if x := h - step + frac*step; best < 0 || x < best {
+					best = x
+				}
+			}
+		}
+		if best >= 0 {
+			return ptr(best)
+		}
+		prev = cur
+	}
+	return nil
 }
 
 func normalizeAgainst(against string) (string, error) {
@@ -115,7 +277,7 @@ func populateGateWindows(res *GateResult, readings []Reading, offset float64) {
 	}
 }
 
-func evaluateGate(res GateResult, plan Plan, latest Reading, minGap float64, stale time.Duration, against string, now time.Time) GateResult {
+func evaluateGate(res GateResult, plan Plan, latest Reading, ts []gateThreshold, reopen float64, combined bool, stale time.Duration, now time.Time) GateResult {
 	if !now.Before(plan.ResetsAt) || !now.Before(latest.ResetsAt) || latest.At.Before(plan.BaselineAt) {
 		res.Reason = "window reset since last reading"
 		return res
@@ -126,19 +288,25 @@ func evaluateGate(res GateResult, plan Plan, latest Reading, minGap float64, sta
 	}
 	line := plan.OnTrack(latest.At)
 	amberLine := line + plan.Amber
-	target := line
-	if against == AgainstAmber {
-		target = amberLine
-	}
-	gap := target - res.used
 	res.BudgetLine = &line
 	res.AmberLine = &amberLine
-	res.Gap = &gap
 	const eps = 1e-9
-	if gap+eps >= minGap {
-		res.Exit = 0
-	} else {
-		res.Exit = 1
+	res.Exit = 0
+	for i, th := range ts {
+		gap := th.target(line, amberLine) - res.used
+		if i == 0 {
+			res.Gap = &gap
+		}
+		pass := gap+eps >= th.minGap+reopen
+		if combined {
+			res.Checks = append(res.Checks, GateCheck{Against: th.against, Gap: gap, MinGap: th.minGap, Pass: pass})
+			if !pass {
+				res.Failed = append(res.Failed, th.against)
+			}
+		}
+		if !pass {
+			res.Exit = 1
+		}
 	}
 	return res
 }
@@ -173,8 +341,25 @@ func (r GateResult) Line(now time.Time) string {
 	if r.Against == AgainstAmber && r.AmberLine != nil {
 		label, ref = "amber", *r.AmberLine
 	}
-	return fmt.Sprintf("gap=%.1f %s=%.1f used=%.1f (%s, profile %s, reading %s old)",
+	out := fmt.Sprintf("gap=%.1f %s=%.1f used=%.1f (%s, profile %s, reading %s old)",
 		*r.Gap, label, ref, r.used, r.Window, r.Profile, formatGateAge(age))
+	if len(r.Checks) > 0 {
+		parts := make([]string, len(r.Checks))
+		for i, c := range r.Checks {
+			status := "ok"
+			if !c.Pass {
+				status = "FAIL"
+			}
+			parts[i] = fmt.Sprintf("%s gap=%.1f min=%.1f %s", c.Against, c.Gap, c.MinGap, status)
+		}
+		out += "; " + strings.Join(parts, ", ")
+	}
+	if r.HoursUntilClosed != nil {
+		out += fmt.Sprintf("; hours until closed: %.1f", *r.HoursUntilClosed)
+	} else {
+		out += "; hours until closed: never at this pace"
+	}
+	return out
 }
 
 func formatGateAge(d time.Duration) string {

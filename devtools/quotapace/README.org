@@ -76,7 +76,7 @@ quotapace plan set   --profile P --window W [--reset "Thu 15:00"] [--tz Area/Cit
 quotapace status [--profile P] [--json] [--recent 6h] [--stale 6h]
 quotapace report [--profile P] [--window W] [--json] [--recent 6h] [--stale 6h]
 quotapace check  [--profile P] [--stale 6h] [--repeat 6h] [--notify-cmd CMD] [--recent 6h]
-quotapace gate   --profile P [--window 7d] [--min-gap N] [--against line|amber] [--stale 6h] [--json]
+quotapace gate   --profile P [--window 7d] [--min-gap N] [--against line|amber] [--min-gap-line X] [--min-gap-amber Y] [--reopen-gap N] [--recent 6h] [--stale 6h] [--json]
                  [--watch --every 1m --notify-cmd CMD]
 #+END_EXAMPLE
 
@@ -142,10 +142,19 @@ Windows and durations take whole days (~7d~), a Go duration (~5h~,
   and ~3~ when the answer cannot be computed (no reading, reading
   older than ~--stale~, no plan, or window reset since the last
   reading). Human output is one line:
-  ~gap=4.2 line=37.5 used=33.3 (7d, profile P, reading 3m old)~ (or
-  ~amber=42.5~ with ~--against amber~). ~--json~ prints ~{gap,
+  ~gap=4.2 line=37.5 used=33.3 (7d, profile P, reading 3m old); hours
+  until closed: 12.3~ (or ~amber=42.5~ with ~--against amber~; "never at
+  this pace" when usage is not catching up). The estimate uses the
+  recent pace (~--recent~) like ~status~. ~--min-gap-line X
+  --min-gap-amber Y~ give one combined go/no-go: the gate is open only
+  when every given threshold holds, and ~--json~ adds ~checks~ and
+  ~failed~. ~--reopen-gap N~ adds hysteresis: once closed, the gate
+  reopens only when every gap is at least ~N~ above its threshold (the
+  last state is kept in the profile directory, and applies to
+  ~--watch~ too). ~--json~ prints ~{gap,
   budgetLine, amberLine, against, sevenDay, fiveHour (if recorded),
-  window, profile, source, readingAt, ageSeconds, exit}~. With
+  window, profile, source, readingAt, ageSeconds, exit,
+  hoursUntilClosed (null for never)}~. With
   ~--watch --every D --notify-cmd CMD~, ~gate~ polls every ~D~ and
   runs ~CMD~ once each time the gap crosses ~--min-gap~ in either
   direction, passing the gate JSON on standard input.

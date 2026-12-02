@@ -124,7 +124,7 @@ func TestGateExitCodesAndGapMath(t *testing.T) {
 		near(t, "gap", *res.Gap, 4.2)
 		near(t, "budgetLine", *res.BudgetLine, 37.5)
 		near(t, "sevenDay", *res.SevenDay, 33.3)
-		if line := res.Line(now); line != "gap=4.2 line=37.5 used=33.3 (7d, profile work, reading 3m old)" {
+		if line := res.Line(now); !strings.HasPrefix(line, "gap=4.2 line=37.5 used=33.3 (7d, profile work, reading 3m old)") {
 			t.Fatalf("line = %q", line)
 		}
 	})
@@ -304,7 +304,7 @@ func TestGateExitCodesAndGapMath(t *testing.T) {
 		near(t, "budgetLine", *res.BudgetLine, 37.5)
 		near(t, "amberLine", *res.AmberLine, 44.5)
 		near(t, "gap", *res.Gap, 11.2)
-		if line := res.Line(now); line != "gap=11.2 amber=44.5 used=33.3 (7d, profile work, reading 3m old)" {
+		if line := res.Line(now); !strings.HasPrefix(line, "gap=11.2 amber=44.5 used=33.3 (7d, profile work, reading 3m old)") {
 			t.Fatalf("line = %q", line)
 		}
 	})
@@ -526,5 +526,103 @@ func TestGateWatcherNotifiesOncePerCrossing(t *testing.T) {
 	}
 	if w.Step(open) {
 		t.Fatal("steady open after crossing should not notify")
+	}
+}
+
+func gateFixture(t *testing.T, prev, last float64) (Store, time.Time) {
+	t.Helper()
+	reset := time.Date(2026, 11, 19, 15, 0, 0, 0, time.UTC)
+	readingAt := time.Date(2026, 11, 14, 22, 0, 0, 0, time.UTC)
+	s := newStore(t)
+	if _, err := s.SetSchedule("work", Schedule{Window: "7d", Reset: "Thu 15:00", TZ: "UTC", Rate: 0.5, Offset: 10}, readingAt); err != nil {
+		t.Fatal(err)
+	}
+	record(t, s, Reading{At: readingAt.Add(-2 * time.Hour), Profile: "work", Window: "7d", Percent: prev, ResetsAt: reset, Source: "t"}, false)
+	record(t, s, Reading{At: readingAt, Profile: "work", Window: "7d", Percent: last, ResetsAt: reset, Source: "t"}, false)
+	return s, readingAt.Add(time.Minute)
+}
+
+func TestGateCombinedThresholds(t *testing.T) {
+	// line=37.5, amber=42.5, used=33.3: line gap 4.2, amber gap 9.2.
+	f := func(v float64) *float64 { return &v }
+	cases := []struct {
+		name       string
+		line, amb  *float64
+		wantExit   int
+		wantFailed []string
+	}{
+		{"both hold", f(4), f(9), 0, nil},
+		{"line fails alone", f(5), f(9), 1, []string{AgainstLine}},
+		{"amber fails alone", f(4), f(10), 1, []string{AgainstAmber}},
+		{"both fail", f(5), f(10), 1, []string{AgainstLine, AgainstAmber}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, now := gateFixture(t, 33.3, 33.3)
+			res, err := s.Gate(GateOptions{Profile: "work", Window: "7d", MinGapLine: tc.line, MinGapAmber: tc.amb, Stale: time.Hour}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Exit != tc.wantExit || strings.Join(res.Failed, ",") != strings.Join(tc.wantFailed, ",") || len(res.Checks) != 2 {
+				t.Fatalf("exit=%d failed=%v checks=%v", res.Exit, res.Failed, res.Checks)
+			}
+		})
+	}
+}
+
+func TestGateHoursUntilClosed(t *testing.T) {
+	// Pace 1 point/h against a line rising 0.5/h: gap 4.2 closes in 8.4h.
+	s, now := gateFixture(t, 31.3, 33.3)
+	res, err := s.Gate(GateOptions{Profile: "work", Window: "7d", Stale: time.Hour, Recent: 6 * time.Hour}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HoursUntilClosed == nil {
+		t.Fatal("hoursUntilClosed = nil, want 8.4")
+	}
+	if got := *res.HoursUntilClosed; got < 8.39 || got > 8.41 {
+		t.Fatalf("hoursUntilClosed = %v, want 8.4", got)
+	}
+	// Flat usage never catches up.
+	s, now = gateFixture(t, 33.3, 33.3)
+	res, err = s.Gate(GateOptions{Profile: "work", Window: "7d", Stale: time.Hour, Recent: 6 * time.Hour}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HoursUntilClosed != nil || !strings.Contains(res.Line(now), "never at this pace") {
+		t.Fatalf("flat: hoursUntilClosed=%v line=%q", res.HoursUntilClosed, res.Line(now))
+	}
+}
+
+func TestGateReopenGapHysteresis(t *testing.T) {
+	// line=37.5 at the reading; min gap 4. Each step re-records a reading at the same time offset.
+	s, now := gateFixture(t, 33.3, 33.3) // gap 4.2: open
+	o := GateOptions{Profile: "work", Window: "7d", MinGap: 4, Stale: time.Hour, ReopenGap: 1}
+	exit := func(pct float64, at time.Time) int {
+		t.Helper()
+		reset := time.Date(2026, 11, 19, 15, 0, 0, 0, time.UTC)
+		// Hold the line fixed by keeping the reading time; later readings win via At order.
+		record(t, s, Reading{At: at, Profile: "work", Window: "7d", Percent: pct, ResetsAt: reset, Source: "t"}, false)
+		res, err := s.Gate(o, at.Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Exit
+	}
+	base := now.Add(-time.Minute)
+	if got := exit(33.3, base.Add(time.Second)); got != 0 {
+		t.Fatalf("initial exit = %d, want 0", got)
+	}
+	if got := exit(34.0, base.Add(2*time.Second)); got != 1 { // gap ~3.5 < 4
+		t.Fatalf("closed exit = %d, want 1", got)
+	}
+	if got := exit(33.0, base.Add(3*time.Second)); got != 1 { // gap ~4.5, needs 5
+		t.Fatalf("inside reopen margin exit = %d, want 1", got)
+	}
+	if got := exit(32.0, base.Add(4*time.Second)); got != 0 { // gap ~5.5
+		t.Fatalf("reopened exit = %d, want 0", got)
+	}
+	if got := exit(33.3, base.Add(5*time.Second)); got != 0 { // dips below 5 but still above 4: stays open
+		t.Fatalf("open exit = %d, want 0", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,10 @@ func runGate(args []string, store quotapace.Store, e env) (int, error) {
 	profile := fs.String("profile", "", "profile (reads only this profile)")
 	window := fs.String("window", "7d", "window, such as 7d or 5h")
 	minGap := fs.Float64("min-gap", 0, "minimum headroom gap in percentage points")
+	minGapLine := fs.String("min-gap-line", "", "minimum gap against the plan line; with --min-gap-amber, all given thresholds must hold")
+	minGapAmber := fs.String("min-gap-amber", "", "minimum gap against the amber line")
+	reopenGap := fs.Float64("reopen-gap", 0, "once closed, reopen only when every gap is this much above its threshold")
+	recentFlag := fs.String("recent", "6h", "span for the recent pace in the hours-until-closed estimate")
 	against := fs.String("against", quotapace.AgainstLine, "reference line to measure headroom against: line or amber")
 	staleFlag := fs.String("stale", "6h", "fail closed when reading is older than this (0 disables)")
 	asJSON := fs.Bool("json", false, "print gate result as JSON")
@@ -50,11 +55,15 @@ func runGate(args []string, store quotapace.Store, e env) (int, error) {
 	}
 
 	opts := quotapace.GateOptions{
-		Profile: *profile,
-		Window:  *window,
-		MinGap:  *minGap,
-		Stale:   stale,
-		Against: *against,
+		Profile:   *profile,
+		Window:    *window,
+		MinGap:    *minGap,
+		Stale:     stale,
+		Against:   *against,
+		ReopenGap: *reopenGap,
+	}
+	if err := parseMinGaps(&opts, *minGapLine, *minGapAmber, *recentFlag); err != nil {
+		return 0, err
 	}
 	if !*watch {
 		now := e.now()
@@ -124,5 +133,31 @@ func writeGateOutput(e env, res quotapace.GateResult, now time.Time, asJSON bool
 		return nil
 	}
 	fmt.Fprintln(e.stdout, res.Line(now))
+	return nil
+}
+
+func parseMinGaps(opts *quotapace.GateOptions, line, amber, recentFlag string) error {
+	for _, f := range []struct {
+		name string
+		val  string
+		dst  **float64
+	}{{"min-gap-line", line, &opts.MinGapLine}, {"min-gap-amber", amber, &opts.MinGapAmber}} {
+		if f.val == "" {
+			continue
+		}
+		v, err := strconv.ParseFloat(f.val, 64)
+		if err != nil {
+			return usageErr("--%s: %v", f.name, err)
+		}
+		*f.dst = &v
+	}
+	recent, err := quotapace.ParseDuration(recentFlag)
+	if err != nil {
+		return usageErr("--recent: %v", err)
+	}
+	opts.Recent = recent
+	if opts.ReopenGap < 0 {
+		return usageErr("--reopen-gap must not be negative")
+	}
 	return nil
 }
