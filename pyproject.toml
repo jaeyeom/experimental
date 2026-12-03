@@ -22,6 +22,18 @@ dev = [
 [tool.uv]
 package = false
 exclude-newer = "7 days"
+# Override semgrep's overly tight upper pins to resolve Dependabot alerts
+# (mcp, opentelemetry-api, wcmatch) until semgrep updates its pins past the
+# exclude-newer cooldown.
+override-dependencies = [
+    "mcp>=1.30.0,<2",
+    "wcmatch>=11.2,<13",
+    "opentelemetry-api>=1.45.2,<2",
+    "opentelemetry-sdk>=1.45.2,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
+    "opentelemetry-instrumentation-requests>=0.66b2,<0.67",
+    "opentelemetry-instrumentation-threading>=0.66b2,<0.67",
+]
 
 [tool.ruff]
 extend-exclude = [
