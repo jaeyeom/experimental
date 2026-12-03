@@ -48,7 +48,18 @@ fork-keeper skill [install|uninstall|status ...]
 ```json
 {
   "gh_bin": "gh-throttle",
-  "reviewer_cmd": ["my-reviewer", "--read-only"],
+  "reviewer_cmd": [
+    "agy",
+    "-p",
+    "--mode",
+    "accept-edits",
+    "--dangerously-skip-permissions",
+    "--add-dir",
+    "{out}",
+    "--settings",
+    "{\"enableTerminalSandbox\":false}",
+    "/fork-keeper sync --out {out} -b {branch}"
+  ],
   "forks": [
     {
       "name": "my-fork",
@@ -59,6 +70,8 @@ fork-keeper skill [install|uninstall|status ...]
   ]
 }
 ```
+
+> When using `agy` as `reviewer_cmd`, disable `agy`'s inner terminal sandbox (`--mode accept-edits` and `--settings '{"enableTerminalSandbox":false}'`) and pass `--add-dir {out}`: `fork-keeper` already runs the reviewer inside its own credential-scrubbed OS sandbox (`seatbelt` on macOS, `bwrap` on Linux), and macOS Seatbelt does not allow nesting.
 
 - Top-level keys:
   - `gh_bin` (optional): `gh` executable or wrapper path (`~/` expands to `HOME`). Overrides `GH_BIN`.
@@ -96,7 +109,7 @@ It supplies:
 - `FORK_KEEPER_SCHEMA_FILE` (`verdict-schema.json`)
 - `FORK_KEEPER_BRANCH`, `FORK_KEEPER_REPO`, `FORK_KEEPER_WORK_DIR`, `FORK_KEEPER_UPSTREAM_OLD`, `FORK_KEEPER_UPSTREAM_NEW`, `FORK_KEEPER_REVIEW_BASE`, `FORK_KEEPER_CANDIDATE_HEAD`
 
-`fork-keeper skill install --agent <claude|codex|antigravity|grok>` installs the bundled `/fork-keeper` review skill (full threat-review procedure plus `references/threat-checklist.md`) for an agent, so an agent reviewer can be invoked with `/fork-keeper sync --out {out} -b {branch}` without any external plugin (for `agy`, use `["agy", ..., "/fork-keeper sync --out {out} -b {branch}"]` and do not pass `--disable-slash-commands`). `fork-keeper doctor` warns (`reviewer-skill`) when a configured `claude`, `codex`, `agy`, or `grok` reviewer lacks a current copy of the skill. The `setup-fork-keeper` Ansible playbook installs it for `claude`.
+`fork-keeper skill install --agent <claude|codex|antigravity|grok>` installs the bundled `/fork-keeper` review skill (full threat-review procedure plus `references/threat-checklist.md`) for an agent, so an agent reviewer can be invoked with `/fork-keeper sync --out {out} -b {branch}` without any external plugin (for `agy`, use `["agy", ..., "/fork-keeper sync --out {out} -b {branch}"]` and do not pass `--disable-slash-commands`). `fork-keeper doctor` warns (`reviewer-skill`) when a configured `claude`, `codex`, `agy`, or `grok` reviewer lacks a current copy of the skill. The `setup-fork-keeper` Ansible playbook configures `agy` as top-level `reviewer_cmd` and installs the bundled skill for the configured reviewer agent.
 
 Two integration styles are supported behind the `Reviewer` interface:
 - **Agent style**: creates `refs/heads/fork-keeper/candidate` in the worktree (resolving any conflicts) and writes `{out}/verdict.json` + `{out}/report.md`.

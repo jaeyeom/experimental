@@ -78,6 +78,23 @@ run_playbook() {
 	fi
 }
 
+# run_config_playbook writes forks.json into the isolated temp HOME using
+# --tags fork_keeper_config (never touching crontab).
+run_config_playbook() {
+	ansible_test_write_facts "$FACTS_JSON"
+	if ! ansible-playbook -i "$INVENTORY" --tags fork_keeper_config \
+		-e "@${FACTS_JSON}" \
+		-e "user_bin_directory=${HOME}/.local/bin" \
+		"$PLAYBOOK" >"$OUT" 2>&1; then
+		cat "$OUT" >&2
+		fail "ansible-playbook (config) failed"
+	fi
+	if grep -q 'libc.so' "$OUT"; then
+		echo "SKIP: ansible-playbook cannot run in sandbox (libc issue)"
+		exit 0
+	fi
+}
+
 # task_result prints the first result word (ok, changed, skipping) after the
 # TASK line with the given name.
 task_result() {
@@ -186,6 +203,51 @@ PIDS="$PIDS $!"
 	write_vars "${XDG_CONFIG_HOME}/setup-dev/vars.yml" true
 	run_playbook
 	expect_scheduled "XDG_CONFIG_HOME vars file"
+) &
+PIDS="$PIDS $!"
+
+# --- default forks.json sets top-level agy reviewer_cmd with no per-fork agent ---
+(
+	setup_case config_default
+	write_vars "$VARS" true
+	run_config_playbook
+	_cfg="${HOME}/.config/fork-keeper/forks.json"
+	python3 - "$_cfg" <<'PY' || fail "default forks.json validation failed"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    cfg = json.load(f)
+cmd = cfg.get("reviewer_cmd")
+assert isinstance(cmd, list) and cmd[0] == "agy", f"unexpected reviewer_cmd: {cmd!r}"
+assert "--add-dir" in cmd and "{out}" in cmd, f"missing --add-dir {{out}}: {cmd!r}"
+assert "--disable-slash-commands" not in cmd, f"slash commands disabled: {cmd!r}"
+assert '{"enableTerminalSandbox":false}' in cmd, f"missing sandbox setting: {cmd!r}"
+assert "/fork-keeper sync --out {out} -b {branch}" in cmd, f"missing /fork-keeper prompt: {cmd!r}"
+forks = cfg.get("forks")
+assert isinstance(forks, list) and len(forks) > 0, f"missing forks: {forks!r}"
+for fork in forks:
+    assert "agent" not in fork, f"fork still sets agent: {fork!r}"
+    assert "reviewer_cmd" not in fork, f"fork unexpectedly sets reviewer_cmd: {fork!r}"
+PY
+) &
+PIDS="$PIDS $!"
+
+# --- empty fork_keeper_reviewer_cmd omits reviewer_cmd for standalone mode ---
+(
+	setup_case config_standalone
+	mkdir -p "$(dirname "$VARS")"
+	cat >"$VARS" <<'EOF'
+fork_keeper_cron_enabled: true
+fork_keeper_reviewer_cmd: []
+EOF
+	run_config_playbook
+	_cfg="${HOME}/.config/fork-keeper/forks.json"
+	python3 - "$_cfg" <<'PY' || fail "standalone forks.json validation failed"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    cfg = json.load(f)
+assert "reviewer_cmd" not in cfg, f"expected reviewer_cmd omitted, got {cfg!r}"
+assert len(cfg.get("forks", [])) > 0, f"missing forks: {cfg!r}"
+PY
 ) &
 PIDS="$PIDS $!"
 

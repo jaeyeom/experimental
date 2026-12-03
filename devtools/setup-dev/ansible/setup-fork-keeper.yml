@@ -20,7 +20,8 @@
 # which every machine shares.
 #
 # The fork_keeper_cron tag covers only the tasks that add or remove the cron
-# entry; fork_keeper_vars_test.sh runs them in --check mode.
+# entry; fork_keeper_config covers writing forks.json. fork_keeper_vars_test.sh
+# exercises both against isolated temp HOME directories.
 - import_playbook: gather-facts.yml
 - import_playbook: setup-user-bin-directory.yml
 - import_playbook: git.yml
@@ -42,44 +43,48 @@
     fork_keeper_config_file: "{{ fork_keeper_home }}/.config/fork-keeper/forks.json"
     fork_keeper_log_file: "{{ fork_keeper_home }}/.cache/fork-keeper/cron.log"
     fork_keeper_path: "{{ user_bin_directory }}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    # Top-level reviewer_cmd written to forks.json (used when --reviewer-cmd
+    # is not passed and a fork does not override reviewer_cmd/agent). Override
+    # in vars.yml (or set to [] for built-in standalone mode).
     # The agent runs the /fork-keeper skill bundled in the fork-keeper binary
-    # (installed below with `fork-keeper skill install --agent claude`).
-    # Replaced per fork: {out} is the agent's output directory and {branch}
-    # the fork's default branch.
-    fork_keeper_agent:
-      - claude
+    # (installed below for the configured reviewer agent).
+    # Replaced per fork: {out} is the output directory for verdict.json and
+    # report.md, and {branch} is the fork's default branch.
+    # Disable agy's inner terminal sandbox because fork-keeper already wraps
+    # the reviewer in an outer OS sandbox (macOS Seatbelt / Linux bwrap), and
+    # macOS Seatbelt cannot be nested.
+    fork_keeper_reviewer_cmd:
+      - agy
       - -p
-      - --permission-mode
-      - acceptEdits
-      - --allowedTools
-      - "Bash,Read,Edit,Write,Glob,Grep,Skill"
+      - --mode
+      - accept-edits
+      - --dangerously-skip-permissions
+      - --add-dir
+      - "{out}"
+      - --settings
+      - '{"enableTerminalSandbox":false}'
       - "/fork-keeper sync --out {out} -b {branch}"
     fork_keeper_forks:
       - name: emacs-herdr
         repo: jaeyeom/emacs-herdr
         upstream_url: https://github.com/baongoc124/emacs-herdr.git
         branch: main
-        agent: "{{ fork_keeper_agent }}"
       - name: Githooks
         repo: jaeyeom/Githooks
         upstream_url: https://github.com/gabyx/Githooks.git
         branch: main
-        agent: "{{ fork_keeper_agent }}"
       - name: gmailctl
         repo: jaeyeom/gmailctl
         upstream_url: https://github.com/mbrt/gmailctl.git
         branch: master
-        agent: "{{ fork_keeper_agent }}"
       - name: cplt
         repo: jaeyeom/cplt
         upstream_url: https://github.com/navikt/cplt.git
         branch: main
-        agent: "{{ fork_keeper_agent }}"
       - name: jira-cli
         repo: jaeyeom/jira-cli
         upstream_url: https://github.com/ankitpokhrel/jira-cli.git
         branch: main
-        agent: "{{ fork_keeper_agent }}"
   tasks:
     - name: Include guard for setup-fork-keeper playbook
       block:
@@ -125,16 +130,38 @@
           loop:
             - "{{ fork_keeper_config_file | dirname }}"
             - "{{ fork_keeper_log_file | dirname }}"
+          tags: fork_keeper_config
 
         - name: Write the fork-keeper fork list
+          vars:
+            fork_keeper_config_payload: >-
+              {{
+                (
+                  ({'reviewer_cmd': fork_keeper_reviewer_cmd}
+                    if (fork_keeper_reviewer_cmd | default([]) | length > 0)
+                    else {})
+                  | combine({'forks': fork_keeper_forks})
+                )
+              }}
           ansible.builtin.copy:
-            content: "{{ {'forks': fork_keeper_forks} | to_nice_json(indent=2) }}\n"
+            content: "{{ fork_keeper_config_payload | to_nice_json(indent=2) }}\n"
             dest: "{{ fork_keeper_config_file }}"
             mode: "0600"
+          tags: fork_keeper_config
 
         - name: Install or update the bundled fork-keeper review skill
+          vars:
+            fork_keeper_skill_agents:
+              agy: antigravity
+              claude: claude
+              codex: codex
+              grok: grok
+            fork_keeper_reviewer_bin: >-
+              {{ (fork_keeper_reviewer_cmd[0] | basename) if (fork_keeper_reviewer_cmd | default([]) | length > 0) else '' }}
+            fork_keeper_skill_agent: "{{ fork_keeper_skill_agents[fork_keeper_reviewer_bin] | default('') }}"
           ansible.builtin.command:
-            cmd: "{{ user_bin_directory }}/fork-keeper skill install --agent claude"
+            cmd: "{{ user_bin_directory }}/fork-keeper skill install --agent {{ fork_keeper_skill_agent }}"
+          when: fork_keeper_skill_agent != ""
           changed_when: false
 
         - name: Schedule fork-keeper with cron
