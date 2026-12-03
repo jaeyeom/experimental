@@ -1,9 +1,10 @@
 ---
-# Installs decide and delegates agent skill installation to `decide skill install`.
+# Installs decide, delegates agent skill installation to `decide skill install`,
+# and installs decide.el via `decide emacs install`.
 # Running decide as a service stays manual.
 - import_playbook: decide.yml
 
-- name: Ensure the decide agent skill is installed
+- name: Ensure the decide agent skill and Emacs package are installed
   hosts: all
   tasks:
     - name: Include guard for setup-decide playbook
@@ -26,7 +27,7 @@
       check_mode: false
       environment:
         GOTOOLCHAIN: local
-      tags: [decide_skill]
+      tags: [decide_skill, decide_emacs]
 
     - name: Set PATH for decide commands
       set_fact:
@@ -34,7 +35,7 @@
           {{ (go_env_gopath.stdout ~ '/bin:')
              if (go_env_gopath.rc | default(1)) == 0 and (go_env_gopath.stdout | default('') | length) > 0
              else '' }}{{ ansible_facts['env']['PATH'] }}
-      tags: [decide_skill]
+      tags: [decide_skill, decide_emacs]
 
     - name: Check whether decide is installed
       ansible.builtin.shell: command -v decide
@@ -44,7 +45,7 @@
       check_mode: false
       environment:
         PATH: "{{ decide_skill_env_path }}"
-      tags: [decide_skill]
+      tags: [decide_skill, decide_emacs]
 
     - name: Warn when decide is not installed
       ansible.builtin.debug:
@@ -141,3 +142,106 @@
       environment:
         PATH: "{{ decide_skill_env_path }}"
       tags: [decide_skill]
+
+    - name: Warn when decide is not installed for emacs package
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: Skipping decide emacs install because decide is not on PATH.
+          Nothing was written.
+      when: decide_skill_command_check.rc != 0
+      tags: [decide_emacs]
+
+    - name: Dry-run decide emacs install
+      ansible.builtin.command:
+        argv:
+          - decide
+          - emacs
+          - install
+          - --dry-run
+      register: decide_emacs_dry_run
+      changed_when: false
+      failed_when: >-
+        decide_emacs_dry_run.rc != 0 and
+        'unknown command' not in (decide_emacs_dry_run.stderr | default(''))
+      check_mode: false
+      when: decide_skill_command_check.rc == 0
+      environment:
+        PATH: "{{ decide_skill_env_path }}"
+      tags: [decide_emacs]
+
+    - name: Warn when decide does not support emacs install
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: Skipping decide emacs install because this decide binary
+          does not support `decide emacs`. Nothing was written.
+      when:
+        - decide_skill_command_check.rc == 0
+        - decide_emacs_dry_run.rc | default(1) != 0
+        - "'unknown command' in (decide_emacs_dry_run.stderr | default(''))"
+      tags: [decide_emacs]
+
+    - name: Resolve decide.el target path
+      set_fact:
+        decide_emacs_target_path: >-
+          {{ decide_emacs_dry_run.stdout | trim
+             | regex_replace('^would install ', '') }}
+      when:
+        - decide_skill_command_check.rc == 0
+        - decide_emacs_dry_run.rc | default(1) == 0
+      tags: [decide_emacs]
+
+    - name: Check whether decide.el is installed
+      ansible.builtin.stat:
+        path: "{{ decide_emacs_target_path }}"
+      register: decide_emacs_stat
+      check_mode: false
+      when:
+        - decide_skill_command_check.rc == 0
+        - decide_emacs_dry_run.rc | default(1) == 0
+      tags: [decide_emacs]
+
+    - name: Read installed decide.el
+      ansible.builtin.slurp:
+        src: "{{ decide_emacs_target_path }}"
+      register: decide_emacs_installed
+      check_mode: false
+      when:
+        - decide_skill_command_check.rc == 0
+        - decide_emacs_dry_run.rc | default(1) == 0
+        - (decide_emacs_stat.stat.exists | default(false))
+      tags: [decide_emacs]
+
+    # strip_empty_ends defaults to true and would drop the trailing newline.
+    - name: Read embedded decide.el from decide
+      ansible.builtin.command:
+        argv:
+          - decide
+          - emacs
+        strip_empty_ends: false
+      register: decide_emacs_source
+      changed_when: false
+      check_mode: false
+      when:
+        - decide_skill_command_check.rc == 0
+        - decide_emacs_dry_run.rc | default(1) == 0
+      environment:
+        PATH: "{{ decide_skill_env_path }}"
+      tags: [decide_emacs]
+
+    # Under --check the command module does not run, so nothing is written.
+    - name: Install decide.el
+      ansible.builtin.command:
+        argv:
+          - decide
+          - emacs
+          - install
+      register: decide_emacs_install
+      when:
+        - decide_skill_command_check.rc == 0
+        - decide_emacs_dry_run.rc | default(1) == 0
+        - >-
+          not (decide_emacs_stat.stat.exists | default(false)) or
+          (decide_emacs_installed.content | default('') | b64decode) != decide_emacs_source.stdout
+      environment:
+        PATH: "{{ decide_skill_env_path }}"
+      tags: [decide_emacs]

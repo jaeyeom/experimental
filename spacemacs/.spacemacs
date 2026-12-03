@@ -244,6 +244,7 @@
 (declare-function evil-emacs-state "evil-states" (&optional arg))
 (declare-function herdr-menu "herdr" ())
 (declare-function herdr-mode "herdr" (&optional arg))
+(declare-function decide-list "decide" (&optional folder))
 (declare-function my/evil-paste-fix-clipboard-advice ".spacemacs" t)
 (declare-function my/dired-find-file-smart ".spacemacs" t)
 (declare-function my/forge-insert-pullreqs-to-review ".spacemacs" t)
@@ -505,6 +506,9 @@ This function should only modify configuration layer settings."
      ;; consult-gh-forge
      copilot-chat
      cov
+     (decide :location (recipe :fetcher github
+                               :repo "chorong-sh/chorong"
+                               :files ("decide/emacs/decide.el")))
      direnv
      eshell-command-not-found
      gdscript-mode
@@ -2721,18 +2725,20 @@ English streams in at point."
       (herdr-mode 1)))
 
   ;;; Decide
-  ;; decide.el lives in this checkout, beside the Spacemacs directory.
-  ;; ~/.spacemacs-upstream points at spacemacs/.spacemacs there.
-  (let* ((upstream (file-truename "~/.spacemacs-upstream"))
-         (decide-lisp (and (file-exists-p upstream)
-                           (expand-file-name
-                            "../devtools/decide/emacs"
-                            (file-name-directory upstream)))))
-    (when (and decide-lisp (file-directory-p decide-lisp))
-      (add-to-list 'load-path decide-lisp)
-      (require 'decide nil 'noerror)
-      (when (fboundp 'decide-list)
-        (spacemacs/set-leader-keys "o d" 'decide-list))))
+  ;; decide.el is installed from chorong-sh/chorong via
+  ;; `dotspacemacs-additional-packages', or extracted to XDG data dir by
+  ;; `decide emacs install'.
+  (unless (locate-library "decide")
+    (let* ((xdg-data (getenv "XDG_DATA_HOME"))
+           (data-dir (if (and xdg-data (> (length xdg-data) 0))
+                         xdg-data
+                       "~/.local/share"))
+           (decide-lisp (expand-file-name "decide/emacs" data-dir)))
+      (when (file-directory-p decide-lisp)
+        (add-to-list 'load-path decide-lisp))))
+  (when (or (fboundp 'decide-list) (locate-library "decide"))
+    (autoload 'decide-list "decide" nil t)
+    (spacemacs/set-leader-keys "o d" #'decide-list))
 
   ;;; Convenient functions
   (defun my/kill-ring-save-unfilled (start end)

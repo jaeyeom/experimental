@@ -718,6 +718,14 @@ func TestDecideSkillInstall(t *testing.T) {
 		"- status",
 		"- --json",
 		"tags: [decide_skill]",
+		"tags: [decide_skill, decide_emacs]",
+		"Skipping decide emacs install because decide is not on PATH.",
+		"- emacs",
+		"decide_emacs_target_path",
+		"decide_emacs_stat",
+		"decide_emacs_installed",
+		"decide_emacs_source",
+		"tags: [decide_emacs]",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("setup-decide.yml missing %q", want)
@@ -733,6 +741,7 @@ func TestDecideSkillInstall(t *testing.T) {
 		"decide_skill_paths",
 		"setup_dev_defer_skill_apply",
 		"ansible.builtin.copy",
+		"devtools/decide/emacs",
 	} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("setup-decide.yml must not mention %q", unwanted)

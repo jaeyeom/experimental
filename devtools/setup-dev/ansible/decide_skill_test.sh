@@ -49,8 +49,12 @@ chmod +x "${ROOT}/bin/go"
 
 CURRENT_HASH="sha256:hash-v1"
 export CURRENT_HASH
+CURRENT_EMACS_VERSION="0.1.1"
+export CURRENT_EMACS_VERSION
 DRY_RUN_FAIL_RC=0
 export DRY_RUN_FAIL_RC
+EMACS_UNSUPPORTED=0
+export EMACS_UNSUPPORTED
 
 # setup_case NAME initializes isolated HOME, GOPATH_DIR, TRACE, OUT, and Ansible dirs.
 setup_case() {
@@ -70,6 +74,8 @@ setup_case() {
 	CLAUDE_SKILL="${HOME}/.claude/skills/decide/SKILL.md"
 	GEMINI_SKILL="${HOME}/.gemini/config/skills/decide/SKILL.md"
 	CODEX_SKILL="${HOME}/.agents/skills/decide/SKILL.md"
+	DECIDE_EL="${HOME}/.local/share/decide/emacs/decide.el"
+	unset XDG_DATA_HOME
 }
 
 seed_skill() {
@@ -216,6 +222,63 @@ PY
     exit 0
 fi
 
+if [ "$*" = "emacs" ]; then
+    if [ "${EMACS_UNSUPPORTED:-0}" -ne 0 ]; then
+        printf 'decide: unknown command "emacs"\n' >&2
+        exit 2
+    fi
+    printf ';;; decide.el --- Decision inbox from the decide CLI -*- lexical-binding: t; -*-\n\n;; Version: %s\n' "${CURRENT_EMACS_VERSION}"
+    exit 0
+fi
+
+if [ "$#" -ge 2 ] && [ "$1" = "emacs" ] && [ "$2" = "install" ]; then
+    shift 2
+    if [ "${EMACS_UNSUPPORTED:-0}" -ne 0 ]; then
+        printf 'decide: unknown command "emacs"\n' >&2
+        exit 2
+    fi
+    dry_run=0
+    force=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --force)
+                force=1
+                shift
+                ;;
+            --dry-run)
+                dry_run=1
+                shift
+                ;;
+            *)
+                printf 'fake decide: unexpected emacs install flag: %s\n' "$1" >&2
+                exit 2
+                ;;
+        esac
+    done
+    data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}"
+    dest="${data_dir}/decide/emacs/decide.el"
+    if [ -f "$dest" ]; then
+        first_line=$(head -n 1 "$dest" 2>/dev/null || true)
+        case "$first_line" in
+            ";;; decide.el --- Decision inbox from the decide CLI"*) ;;
+            *)
+                if [ "$force" -ne 1 ]; then
+                    printf 'error: refusing to overwrite foreign file %s without --force\n' "$dest" >&2
+                    exit 1
+                fi
+                ;;
+        esac
+    fi
+    if [ "$dry_run" -eq 1 ]; then
+        printf 'would install %s\n' "$dest"
+    else
+        mkdir -p "$(dirname "$dest")"
+        printf ';;; decide.el --- Decision inbox from the decide CLI -*- lexical-binding: t; -*-\n\n;; Version: %s\n' "${CURRENT_EMACS_VERSION}" >"$dest"
+        printf 'installed %s\n' "$dest"
+    fi
+    exit 0
+fi
+
 printf 'fake decide: unexpected call: %s\n' "$*" >&2
 exit 1
 EOF
@@ -232,10 +295,16 @@ if [ -e "${ANSIBLE_BIN_DIR}/decide" ]; then
 	exit 0
 fi
 
+PLAYBOOK_TAGS="decide_skill"
+
 try_playbook() {
 	PLAYBOOK_RC=0
 	ansible_test_write_facts "$FACTS_JSON"
-	ansible-playbook -i "$INVENTORY" --tags decide_skill -e "@${FACTS_JSON}" "$@" "$PLAYBOOK" >"$OUT" 2>&1 || PLAYBOOK_RC=$?
+	if [ -n "$PLAYBOOK_TAGS" ]; then
+		ansible-playbook -i "$INVENTORY" --tags "$PLAYBOOK_TAGS" -e "@${FACTS_JSON}" "$@" "$PLAYBOOK" >"$OUT" 2>&1 || PLAYBOOK_RC=$?
+	else
+		ansible-playbook -i "$INVENTORY" --skip-tags never -e "@${FACTS_JSON}" "$@" "$PLAYBOOK" >"$OUT" 2>&1 || PLAYBOOK_RC=$?
+	fi
 	if grep -q 'libc.so' "$OUT"; then
 		printf '%s\n' "SKIP: ansible-playbook cannot run in sandbox (libc issue)"
 		exit 0
@@ -267,12 +336,21 @@ task_result() {
 }
 
 INSTALL="Install the decide agent skill"
+INSTALL_EMACS="Install decide.el"
 
 expect_install() {
 	_got=$(task_result "$INSTALL")
 	if [ "$_got" != "$2" ]; then
 		cat "$OUT" >&2
 		fail "$1: install task got '${_got}', want $2"
+	fi
+}
+
+expect_emacs_install() {
+	_got=$(task_result "$INSTALL_EMACS")
+	if [ "$_got" != "$2" ]; then
+		cat "$OUT" >&2
+		fail "$1: emacs install task got '${_got}', want $2"
 	fi
 }
 
@@ -410,6 +488,92 @@ PIDS="$PIDS $!"
 	expect_install "stale update" changed
 	assert_stamped "stale update claude" "$CLAUDE_SKILL"
 	assert_stamped "stale update gemini" "$GEMINI_SKILL"
+) &
+PIDS="$PIDS $!"
+
+# --- 8. decide_emacs: missing binary, unsupported subcommand, --check ---
+(
+	PLAYBOOK_TAGS="decide_emacs"
+	setup_case emacs_missing_check
+	: >"$TRACE"
+	run_playbook
+	grep -q 'WARNING: Skipping decide emacs install because decide is not on PATH' "$OUT" || {
+		cat "$OUT" >&2
+		fail "emacs missing: expected missing binary warning"
+	}
+	expect_emacs_install "emacs missing" skipping
+	assert_not_written "emacs missing" "$DECIDE_EL"
+
+	write_fake_decide
+	EMACS_UNSUPPORTED=1
+	: >"$TRACE"
+	run_playbook
+	grep -q 'WARNING: Skipping decide emacs install because this decide binary does not support' "$OUT" || {
+		cat "$OUT" >&2
+		fail "emacs unsupported: expected unsupported warning"
+	}
+	expect_emacs_install "emacs unsupported" skipping
+	assert_not_written "emacs unsupported" "$DECIDE_EL"
+	EMACS_UNSUPPORTED=0
+
+	: >"$TRACE"
+	run_playbook --check
+	expect_emacs_install "emacs check" skipping
+	assert_not_written "emacs check" "$DECIDE_EL"
+	if [ "$(trace_count 'decide emacs install')" -ne 0 ]; then
+		fail "emacs check: must not invoke non-dry-run install"
+	fi
+) &
+PIDS="$PIDS $!"
+
+# --- 9. decide_emacs: fresh install, idempotent rerun, stale update, foreign file ---
+(
+	PLAYBOOK_TAGS="decide_emacs"
+	setup_case emacs_install
+	write_fake_decide
+	: >"$TRACE"
+	run_playbook
+	expect_emacs_install "emacs fresh" changed
+	[ -f "$DECIDE_EL" ] || fail "emacs fresh: $DECIDE_EL was not written"
+	grep -q "^;; Version: ${CURRENT_EMACS_VERSION}\$" "$DECIDE_EL" || fail "emacs fresh: missing version"
+	if [ "$(trace_count 'decide emacs install')" -ne 1 ]; then
+		fail "emacs fresh: expected one decide emacs install call"
+	fi
+
+	: >"$TRACE"
+	run_playbook
+	expect_emacs_install "emacs rerun" skipping
+	if [ "$(trace_count 'decide emacs install')" -ne 0 ]; then
+		fail "emacs rerun: must not invoke install when up-to-date"
+	fi
+
+	CURRENT_EMACS_VERSION="0.1.2"
+	: >"$TRACE"
+	run_playbook
+	expect_emacs_install "emacs stale" changed
+	grep -q "^;; Version: 0.1.2\$" "$DECIDE_EL" || fail "emacs stale: not updated to 0.1.2"
+
+	printf ';; custom foreign decide.el\n' >"$DECIDE_EL"
+	: >"$TRACE"
+	run_playbook_fails
+	grep -qxF ';; custom foreign decide.el' "$DECIDE_EL" || fail "emacs foreign: modified foreign file"
+) &
+PIDS="$PIDS $!"
+
+# --- 10. combined decide_skill,decide_emacs run installs both skill and decide.el ---
+(
+	PLAYBOOK_TAGS="decide_skill,decide_emacs"
+	setup_case both_tags
+	write_fake_decide
+	mkdir -p "${HOME}/.claude"
+	export XDG_DATA_HOME="${HOME}/.xdg-data"
+	XDG_DECIDE_EL="${XDG_DATA_HOME}/decide/emacs/decide.el"
+	: >"$TRACE"
+	run_playbook
+	expect_install "both tags" changed
+	expect_emacs_install "both tags" changed
+	assert_stamped "both tags claude" "$CLAUDE_SKILL"
+	[ -f "$XDG_DECIDE_EL" ] || fail "both tags: $XDG_DECIDE_EL was not written"
 ) &
 PIDS="$PIDS $!"
 
