@@ -258,6 +258,7 @@ func (c *Command) UnmarshalJSON(b []byte) error {
 const (
 	PostModeHandoff = "handoff"
 	PostModeDirect  = "direct"
+	PostModeHub     = "hub"
 )
 
 // DefaultDecideOwner is the decide owner of approval items when
@@ -286,12 +287,14 @@ func ValidPostSuccessReply(v string) bool {
 }
 
 // ErrPostingOff means post.mode is not set.
-var ErrPostingOff = errors.New("posting is disabled: set post.mode to handoff or direct in slackwatch config")
+var ErrPostingOff = errors.New("posting is disabled: set post.mode to handoff, direct, or hub in slackwatch config")
 
-// PostConfig is the "post" object of the config. Mode is handoff or
-// direct; empty disables posting. Agent is the handoff target. ExpectUser
-// is the Slack user id posts must come from. PinSalt, TokenPin,
-// WriteTokenFile, and Footer apply to direct mode only.
+// PostConfig is the "post" object of the config. Mode is handoff,
+// direct, or hub; empty disables posting. Agent is the handoff target.
+// ExpectUser is the Slack user id posts must come from (required for
+// handoff and direct). PinSalt, TokenPin, WriteTokenFile, and Footer
+// apply to direct mode only. HubCommand is the slackwatch command on
+// the hub for hub mode, such as ["ssh", "hub", "slackwatch"].
 // DecideNotifyPane, when set, is passed as --notify-pane to every
 // decide ask, so answers notify that target and not decide's default.
 // StuckAfter is how long an approved record may wait unposted before
@@ -299,14 +302,15 @@ var ErrPostingOff = errors.New("posting is disabled: set post.mode to handoff or
 // close quietly) or "reply". DuplicateWindow is how long a posted record
 // blocks an identical resubmission (default 168h; 0s disables).
 type PostConfig struct {
-	Mode           string `json:"mode"`
-	Agent          string `json:"agent"`
-	ExpectUser     string `json:"expectUser"`
-	PinSalt        string `json:"pinSalt"`
-	TokenPin       string `json:"tokenPin"`
-	WriteTokenFile string `json:"writeTokenFile"`
-	Footer         string `json:"footer"`
-	DecideOwner    string `json:"decideOwner"`
+	Mode           string  `json:"mode"`
+	Agent          string  `json:"agent"`
+	ExpectUser     string  `json:"expectUser"`
+	PinSalt        string  `json:"pinSalt"`
+	TokenPin       string  `json:"tokenPin"`
+	WriteTokenFile string  `json:"writeTokenFile"`
+	Footer         string  `json:"footer"`
+	HubCommand     Command `json:"hubCommand"`
+	DecideOwner    string  `json:"decideOwner"`
 	// DecideNotifyPane is any target decide accepts for --notify-pane.
 	DecideNotifyPane string    `json:"decideNotifyPane"`
 	StuckAfter       Duration  `json:"stuckAfter"`
@@ -351,7 +355,8 @@ func (p PostConfig) DuplicateWindowOrDefault() time.Duration {
 // CheckPost reports whether the config allows posting. It returns
 // ErrPostingOff when post.mode is unset. In direct mode footerPattern
 // must match post.footer. When post.footer is set, it must also remove
-// the whole footer, so agent posts stay distinguishable.
+// the whole footer, so agent posts stay distinguishable. In hub mode,
+// post.hubCommand is required and write credentials are not required.
 func (c Config) CheckPost() error {
 	p := c.Post
 	switch p.Mode {
@@ -362,19 +367,17 @@ func (c Config) CheckPost() error {
 			return errors.New("post.mode is handoff but post.agent is not set")
 		}
 	case PostModeDirect:
-		if p.WriteTokenFile == "" {
-			return errors.New("post.mode is direct but post.writeTokenFile is not set")
+		if err := c.checkDirectPost(p); err != nil {
+			return err
 		}
-		if strings.TrimSpace(p.Footer) == "" {
-			return errors.New("post.mode is direct but post.footer is not set")
-		}
-		if c.FooterPattern.Regexp == nil || !c.FooterPattern.MatchString(p.Footer) {
-			return fmt.Errorf("footerPattern does not match post.footer %q; refusing to post", p.Footer)
+	case PostModeHub:
+		if len(p.HubCommand) == 0 || strings.TrimSpace(p.HubCommand[0]) == "" {
+			return errors.New("post.mode is hub but post.hubCommand is not set")
 		}
 	default:
-		return fmt.Errorf("post.mode %q must be %s or %s", p.Mode, PostModeHandoff, PostModeDirect)
+		return fmt.Errorf("post.mode %q must be %s, %s, or %s", p.Mode, PostModeHandoff, PostModeDirect, PostModeHub)
 	}
-	if p.ExpectUser == "" {
+	if p.Mode != PostModeHub && p.ExpectUser == "" {
 		return fmt.Errorf("post.mode is %s but post.expectUser is not set", p.Mode)
 	}
 	if err := p.validateOptions(); err != nil {
@@ -383,7 +386,23 @@ func (c Config) CheckPost() error {
 	return c.checkFooterRemoved()
 }
 
+func (c Config) checkDirectPost(p PostConfig) error {
+	if p.WriteTokenFile == "" {
+		return errors.New("post.mode is direct but post.writeTokenFile is not set")
+	}
+	if strings.TrimSpace(p.Footer) == "" {
+		return errors.New("post.mode is direct but post.footer is not set")
+	}
+	if c.FooterPattern.Regexp == nil || !c.FooterPattern.MatchString(p.Footer) {
+		return fmt.Errorf("footerPattern does not match post.footer %q; refusing to post", p.Footer)
+	}
+	return nil
+}
+
 func (p PostConfig) validateOptions() error {
+	if len(p.HubCommand) > 0 && strings.TrimSpace(p.HubCommand[0]) == "" {
+		return errors.New("post.hubCommand must not be empty")
+	}
 	if p.SuccessReply != "" && !ValidPostSuccessReply(p.SuccessReply) {
 		return fmt.Errorf("post.successReply %q must be %s or %s", p.SuccessReply, PostSuccessReplyNone, PostSuccessReplyReply)
 	}

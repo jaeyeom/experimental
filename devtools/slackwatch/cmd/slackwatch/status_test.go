@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -264,5 +265,82 @@ close_reason = 'thread deleted (thread_not_found)' WHERE id = ?2`, now.Unix(), w
 	if code != 0 || len(st.ThreadsDeleted) != 1 || st.ThreadsDeleted[0].ID != w.ID ||
 		st.LastCatchUpError != "" || st.LastSweepError != "" {
 		t.Errorf("status --json = %d %+v", code, st)
+	}
+}
+
+func TestStatusHubModeReportsHubAsPoster(t *testing.T) {
+	dir := isolateEnv(t)
+	cfg := filepath.Join(dir, "config.json")
+	writeFile(t, cfg, `{
+		"dbPath": "`+filepath.Join(dir, "slackwatch.db")+`",
+		"post": {"mode": "hub", "hubCommand": ["ssh", "hub-box", "slackwatch"]}
+	}`)
+	code, out, errOut := runSW(cfg, "status")
+	if code != 0 {
+		t.Fatalf("status = %d, stdout %q stderr %q", code, out, errOut)
+	}
+	for _, want := range []string{
+		"server: down (not required in hub mode)",
+		"posting: hub",
+		"poster: hub (ssh hub-box slackwatch)",
+		"outbox: managed by hub",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "warning:") {
+		t.Errorf("hub mode status emitted unexpected warning:\n%s", out)
+	}
+
+	code, out, _ = runSW(cfg, "status", "--json")
+	if code != 0 {
+		t.Fatalf("status --json = %d", code)
+	}
+	var st slackwatch.Status
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if st.PostMode != slackwatch.PostModeHub || st.Poster != slackwatch.PostModeHub ||
+		len(st.HubCommand) != 3 || st.HubCommand[1] != "hub-box" || len(st.Warnings) != 0 {
+		t.Errorf("status --json = %+v", st)
+	}
+}
+
+func TestStatusHubModeMissingHubCommand(t *testing.T) {
+	dir := isolateEnv(t)
+	cfg := filepath.Join(dir, "config.json")
+	writeFile(t, cfg, `{"dbPath": "`+filepath.Join(dir, "slackwatch.db")+`", "post": {"mode": "hub"}}`)
+	code, out, _ := runSW(cfg, "status")
+	if code != 1 {
+		t.Fatalf("status = %d, want 1", code)
+	}
+	if !strings.Contains(out, "posting: hub (disabled:") || !strings.Contains(out, "post.hubCommand") {
+		t.Errorf("status =\n%s", out)
+	}
+}
+
+func TestStatusDirectModeDaemonDownWarns(t *testing.T) {
+	e := newDirectEnv(t, "")
+	code, out, _ := runSW(e.cfg, "status")
+	if code != 1 {
+		t.Fatalf("status = %d, want 1", code)
+	}
+	if !strings.Contains(out, "warning: post.mode is direct, but slackwatch serve is down") || !strings.Contains(out, `post.mode "hub"`) {
+		t.Errorf("status missing direct-down warning:\n%s", out)
+	}
+
+	// Stale daemon in direct mode emits the same actionable warning.
+	writeStatus(t, testStore(t, e.cfg), time.Now().Add(-5*time.Minute))
+	code, out, _ = runSW(e.cfg, "status", "--json")
+	if code != 1 {
+		t.Fatalf("status --json stale = %d, want 1", code)
+	}
+	var st slackwatch.Status
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if st.State != slackwatch.ConnStale || len(st.Warnings) != 1 || !strings.Contains(st.Warnings[0], "stale") {
+		t.Errorf("status --json = %+v", st)
 	}
 }

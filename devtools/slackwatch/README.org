@@ -18,8 +18,9 @@ What it does not do:
 
 - It never reacts, edits, or deletes. The Slack token in ~tokenFile~ is
   read only. Posting is off unless ~post.mode~ is set; handoff mode
-  leaves the posting to an agent's own Slack tool, and direct mode uses
-  a separate write token.
+  leaves the posting to an agent's own Slack tool, direct mode uses a
+  separate write token, and hub mode forwards drafts from a satellite
+  to a hub's outbox without a write token or local outbox.
 - It never writes or changes post text and never interprets a free-text
   answer.
 - It knows nothing about terminals, agent runtimes, or workspaces. Every
@@ -142,6 +143,7 @@ reactions (0):
 | footer              | The "Sent using ..." marker an agent's Slack tool appends.           |
 | handoff             | post.agent posts the approved draft with its own Slack tool.         |
 | direct              | slackwatch posts the approved draft with a separate write token.     |
+| hub                 | A satellite forwards drafts via post.hubCommand to the hub's outbox. |
 | outbox (config key) | An agentbus name. Agents send drafts there when posting is off.      |
 | outbox (command)    | slackwatch outbox, and the outbox table, for slackwatch post drafts. |
 | unowned             | A watch that has no owner yet.                                       |
@@ -222,15 +224,16 @@ drafts created with ~slackwatch post~.
 | ~channelLookupWait~ | ~"60s"~ | Longest a name lookup waits out Slack rate limits. ~"0s"~ fails on the first rate limit. |
 | ~outbox~ | none | Where agents send Slack drafts, such as an agentbus name. ~slackwatch skill~ names it when ~post.mode~ is unset. |
 | ~decideCommand~ | ~"decide"~ from ~PATH~ | Command for every ~decide~ call: an absolute path, or an argv list such as ~["ssh", "box", "decide"]~. |
-| ~post.mode~ | none | ~handoff~ or ~direct~. Unset means posting is off. |
+| ~post.mode~ | none | ~handoff~, ~direct~, or ~hub~. Unset means posting is off. |
 | ~post.agent~ | none | Handoff target for approved posts, resolved through ~targets~. |
-| ~post.expectUser~ | none | Slack user id every post must come from. |
+| ~post.expectUser~ | none | Slack user id every post must come from (required for ~handoff~ and ~direct~). |
 | ~post.decideOwner~ | ~"slackwatch"~ | Owner of the decide approval items. |
 | ~post.decideNotifyPane~ | none | Passed as ~--notify-pane~ to every ~decide ask~, so answers notify that target instead of decide's default pane. Any target decide accepts, such as ~"agentbus:<name>"~. |
 | ~post.writeTokenFile~ | none | Direct mode: file holding only the write token. |
 | ~post.footer~ | none | Direct mode: text appended to every post. When set, startup checks that normalizing "text" plus the footer yields "text". |
 | ~post.pinSalt~ | none | Direct mode: salt of the token pin. ~slackwatch pin~ sets it. |
 | ~post.tokenPin~ | none | Direct mode: pin of the write token. ~slackwatch pin~ sets it. |
+| ~post.hubCommand~ | none | Hub mode: command invoked on the satellite to reach the hub, such as ~["ssh", "hub", "slackwatch"]~. |
 | ~post.duplicateWindow~ | ~"168h"~ | How long a ~posted~ outbox record blocks an identical resubmission (7 days). ~"0s"~ disables blocking on posted records. |
 | ~enrich~ | none | List of ~{match, command, timeoutSeconds}~. When ~match~ (a regex) matches a notice's text or its links, ~command~ (an argv list, run with no shell) gets the notice as JSON on stdin: ~channel~, ~ts~, ~author~, ~text~, ~links~, ~permalink~, ~captures~ (index 0 is the whole match), and ~named~ groups. Its stdout, capped at 2 KB and marked ~[truncated]~, is appended to the notice as an enrichment block. A non-zero exit, a timeout (default 10 s), or a crash adds ~enrichment failed: <reason>~ instead; the notice is still delivered. Matching notices are delivered from a goroutine, so a slow command delays only that notice. Blocks follow config order. The output is data from a local command that may echo Slack content. |
 | ~inbound.target~ | none | Required when ~inbound~ is set. Agent notified of a new DM or mention. Looked up in ~targets~. |
@@ -318,6 +321,7 @@ Outbox events carry their own ~SLACKWATCH_MESSAGE~:
 | Event | Goes to | When |
 |-------+---------+------|
 | ~outbox-ready~ | ~post.agent~ | A handoff post was approved: ~approved post ready: <id>~. |
+| ~outbox-posted~ | owner | A direct or canned post succeeded; carries permalink and watch id (informational only). |
 | ~outbox-redraft~ | owner | The user answered with notes; ~SLACKWATCH_TEXT~ holds them. |
 | ~outbox-dropped~ | owner | The user answered ~drop~. |
 | ~outbox-cancelled~ | owner | The decide item was withdrawn, or closed without an accepted pick before ~doneAt~. |
@@ -552,13 +556,18 @@ The next successful poll clears it.
 
 ~status~ reports ~stale~ when the heartbeat is older than twice its
 interval, which means ~serve~ died or hung without marking itself
-down. It exits 1 when the server is ~down~ or ~stale~, any
-notification is undelivered, or the latest outbox poll failed, and 0
-otherwise (~reconnecting~ included), so a script can check it:
+down. It exits 1 when the server is ~down~ (unless ~post.mode~ is ~hub~)
+or ~stale~, any notification is undelivered, or the latest outbox poll
+failed, and 0 otherwise (~reconnecting~ included), so a script can check it:
 
 #+begin_src sh
 slackwatch status >/dev/null || notify-send slackwatch "$(slackwatch status)"
 #+end_src
+
+In ~hub~ mode, ~status~ reports the hub as the poster (~poster: hub (...)~),
+prints ~outbox: managed by hub~, and does not warn or fail when the local
+daemon is ~down~. In ~direct~ mode, ~status~ emits a warning when the
+local daemon is ~down~ or ~stale~ so unacted drafts do not fail silently.
 
 A notification is undelivered when its last attempt failed, for a watch
 or a channel subscription alike. ~ls~ flags only the watches; ~status~
@@ -635,7 +644,9 @@ only after the user approves the exact text and destination, then run
 When ~post.mode~ is set, the skill tells agents to submit drafts with
 ~slackwatch post~ instead, whether or not ~outbox~ is set, and not to
 reply in the decide thread of an outbox draft. In handoff mode it also
-tells the posting agent what to do with ~approved post ready: <id>~.
+tells the posting agent what to do with ~approved post ready: <id>~. In
+hub mode it explains that drafts forward to the hub and agents receive
+outcome notices only.
 
 #+begin_src sh
 slackwatch skill install --agent all --force
@@ -673,8 +684,8 @@ is set.
 
 * Posting through decide
 
-Posting is optional. It stays off until ~post.mode~ is ~handoff~ or
-~direct~. Outbound approval and confirmation mechanics (digest verification,
+Posting is optional. It stays off until ~post.mode~ is ~handoff~,
+~direct~, or ~hub~. Outbound approval and confirmation mechanics (digest verification,
 inbox shape limits, ~decide~ CLI transport, and human-UI approval evaluation)
 route through the shared, channel-agnostic [[file:../pkg/outbox/README.md][devtools/pkg/outbox]] core, while
 slackwatch's inbound watcher (~Processor~) stays focused on watching Slack
@@ -690,7 +701,14 @@ footer normalization, and Slack error strings are in
   report the permalink with ~outbox posted~.
 - *direct* posts with a separate write token (~post.writeTokenFile~)
   after ~slackwatch pin~. ~chat:write~ belongs on that token, not on
-  the read-only app.
+  the read-only app. On human UI approval, the daemon posts verbatim,
+  records the permalink, watches the post, and sends the owner an
+  informational ~outbox-posted~ outcome notice (no agent hop).
+- *hub* runs on a satellite without a write token or local outbox.
+  ~slackwatch post~ forwards the draft (exact bytes, SHA-256, destination,
+  owner, purpose, refs) to the hub through ~post.hubCommand~
+  (~<hubCommand> post --forwarded --json~), prints the hub's outbox id,
+  and never falls back to a local outbox on failure.
 
 ~--owner~ on ~post~ (and ~add~) is checked against the caller's held
 names from ~ownerCheckCommand~ (default ~agentbus whoami~): passing
@@ -716,7 +734,8 @@ does not send a new message.
 
 | Command | Does |
 |---------+------|
-| ~post --to DEST --text-file F [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 if an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --to DEST (--text-file F \vert --stdin \vert --canned ID) [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item (or forward it to the hub in ~hub~ mode). Prints the outbox id. Refuses with exit 2 if an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --forwarded [--json]~ | Internal hub receiver: read a forwarded JSON draft from stdin, verify its SHA-256 digest, store it in the hub outbox, and print the JSON record. |
 | ~outbox ls [--state S] [--json]~ | List outbox records. |
 | ~outbox show <id> [--json]~ | Show a record, ending with its exact text. |
 | ~outbox posted [--manual] <id> <permalink>~ | Report a handoff post, or with ~--manual~ a post made by hand. |
@@ -741,9 +760,10 @@ does not send a new message.
 | ~cancelled~ | Withdrawn with ~outbox cancel~, its decide item was withdrawn or closed without an accepted pick before ~doneAt~, or its post was deleted (~outbox recheck~). ~status~ does not count it. |
 | ~failed~ | ~decide ask~ or ~chat.postMessage~ failed. ~outbox retry~, or a new ~post~ pick in its decide item, resumes it. |
 
-~status~ shows the posting mode and counts the ~pending~,
-~awaiting-handoff~, and ~needs-redraft~ records. It exits 1 while direct
-posting is disabled.
+~status~ shows the posting mode (and ~poster: hub~ in ~hub~ mode), counts the
+~pending~, ~awaiting-handoff~, and ~needs-redraft~ records (or ~managed by
+hub~), and warns when ~direct~ mode has a ~down~ or ~stale~ daemon. It
+exits 1 while direct posting is disabled.
 
 * Further reading
 

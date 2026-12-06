@@ -394,3 +394,38 @@ func TestPostDuplicateWindowConfig(t *testing.T) {
 		t.Errorf("zero duplicateWindow = %v, want 0", got)
 	}
 }
+
+func TestLoadConfigPostHubCommand(t *testing.T) {
+	strPath := writeFile(t, "hub-str.json", `{"post": {"mode": "hub", "hubCommand": "hub-slackwatch"}}`, 0o600)
+	cfg, err := LoadConfig(strPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Post.Mode != PostModeHub || !reflect.DeepEqual([]string(cfg.Post.HubCommand), []string{"hub-slackwatch"}) {
+		t.Errorf("Post = %+v", cfg.Post)
+	}
+	if err := cfg.CheckPost(); err != nil {
+		t.Errorf("CheckPost() = %v, want nil in hub mode without write token", err)
+	}
+
+	listPath := writeFile(t, "hub-list.json", `{"post": {"mode": "hub", "hubCommand": ["ssh", "hub", "slackwatch"]}}`, 0o600)
+	cfg, err = LoadConfig(listPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual([]string(cfg.Post.HubCommand), []string{"ssh", "hub", "slackwatch"}) {
+		t.Errorf("HubCommand = %v", cfg.Post.HubCommand)
+	}
+
+	for name, body := range map[string]string{
+		"empty string": `{"post": {"mode": "hub", "hubCommand": ""}}`,
+		"empty list":   `{"post": {"mode": "hub", "hubCommand": []}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := writeFile(t, "bad-hub.json", body, 0o600)
+			if _, err := LoadConfig(p); err == nil {
+				t.Fatalf("%s: expected error", name)
+			}
+		})
+	}
+}

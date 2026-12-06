@@ -279,19 +279,34 @@ func (t tokenUserList) ListUsers(ctx context.Context, cursor string) (slackwatch
 }
 
 type postFlags struct {
-	to, textFile, canned, purpose     string
-	owner                             optString
-	refs                              stringList
-	supersedes                        int64
-	allowDuplicate, unchecked, asJSON bool
+	to, textFile, canned, purpose, sha256               string
+	owner                                               optString
+	refs                                                stringList
+	supersedes                                          int64
+	stdin, forwarded, allowDuplicate, unchecked, asJSON bool
+}
+
+type submittedPost struct {
+	to             string
+	text           string
+	canned         string
+	owner          string
+	ownerUnchecked bool
+	purpose        string
+	refs           []string
+	supersedes     int64
+	allowDuplicate bool
 }
 
 func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 	var f postFlags
 	fs := newFlagSet("post", stderr)
 	fs.StringVar(&f.to, "to", "", "channel id, #name, @name, user id, or thread permalink (required)")
-	fs.StringVar(&f.textFile, "text-file", "", "file holding the exact text to post (required unless --canned)")
+	fs.StringVar(&f.textFile, "text-file", "", "file holding the exact text to post (required unless --stdin or --canned)")
+	fs.BoolVar(&f.stdin, "stdin", false, "read exact text to post from stdin")
 	fs.StringVar(&f.canned, "canned", "", "id of a pre-approved canned response from config")
+	fs.StringVar(&f.sha256, "sha256", "", "expected hex SHA-256 of the post text")
+	fs.BoolVar(&f.forwarded, "forwarded", false, "read a forwarded JSON draft from stdin")
 	fs.Var(&f.owner, "owner", "agent that gets the replies (default: caller's single held name)")
 	fs.StringVar(&f.purpose, "purpose", "", "what the post is for (required)")
 	fs.Var(&f.refs, "ref", "reference such as an issue or PR (repeatable)")
@@ -303,28 +318,59 @@ func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 	if err != nil {
 		return f, 2
 	}
-	switch {
-	case len(pos) != 0:
+	if len(pos) != 0 {
 		return f, usageErr(stderr, errors.New("post takes no arguments"))
-	case f.canned != "" && f.textFile != "":
-		return f, usageErr(stderr, errors.New("post takes either --text-file or --canned, not both"))
-	case f.to == "", (f.textFile == "" && f.canned == ""), f.purpose == "":
-		return f, usageErr(stderr, errors.New("post needs --to, --text-file or --canned, and --purpose"))
-	case f.unchecked && (!f.owner.set || strings.TrimSpace(f.owner.v) == ""):
-		return f, usageErr(stderr, errors.New("--owner is required when --owner-unchecked is set"))
-	case f.owner.set && strings.TrimSpace(f.owner.v) == "":
-		return f, usageErr(stderr, errors.New("--owner must not be empty"))
 	}
-	if *supersedes != "" {
-		f.supersedes, err = outboxID(*supersedes)
-		if err != nil {
-			return f, usageErr(stderr, err)
-		}
+	if f.forwarded {
+		return validateForwardedFlags(f, *supersedes, stderr)
+	}
+	return validateRegularPostFlags(&f, *supersedes, stderr)
+}
+
+func validateForwardedFlags(f postFlags, supersedes string, stderr io.Writer) (postFlags, int) {
+	if f.to != "" || f.textFile != "" || f.stdin || f.canned != "" || f.sha256 != "" ||
+		f.owner.set || f.purpose != "" || len(f.refs) > 0 || supersedes != "" ||
+		f.allowDuplicate || f.unchecked {
+		return f, usageErr(stderr, errors.New("--forwarded reads all draft fields from stdin and cannot be combined with draft flags"))
 	}
 	return f, 0
 }
 
+func validateRegularPostFlags(f *postFlags, supersedes string, stderr io.Writer) (postFlags, int) {
+	sources := 0
+	for _, set := range []bool{f.textFile != "", f.stdin, f.canned != ""} {
+		if set {
+			sources++
+		}
+	}
+	switch {
+	case sources > 1:
+		return *f, usageErr(stderr, errors.New("post takes only one of --text-file, --stdin, or --canned"))
+	case f.canned != "" && f.sha256 != "":
+		return *f, usageErr(stderr, errors.New("--sha256 cannot be used with --canned"))
+	case f.to == "", sources == 0, f.purpose == "":
+		return *f, usageErr(stderr, errors.New("post needs --to, --text-file or --stdin or --canned, and --purpose"))
+	case f.unchecked && (!f.owner.set || strings.TrimSpace(f.owner.v) == ""):
+		return *f, usageErr(stderr, errors.New("--owner is required when --owner-unchecked is set"))
+	case f.owner.set && strings.TrimSpace(f.owner.v) == "":
+		return *f, usageErr(stderr, errors.New("--owner must not be empty"))
+	}
+	f.sha256 = strings.ToLower(strings.TrimSpace(f.sha256))
+	if supersedes != "" {
+		id, err := outboxID(supersedes)
+		if err != nil {
+			return *f, usageErr(stderr, err)
+		}
+		f.supersedes = id
+	}
+	return *f, 0
+}
+
 func cmdPost(configPath string, args []string, stdout, stderr io.Writer) int {
+	return cmdPostWithStdin(configPath, args, os.Stdin, stdout, stderr)
+}
+
+func cmdPostWithStdin(configPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	f, code := parsePostFlags(args, stderr)
 	if code != 0 {
 		return code
@@ -336,56 +382,157 @@ func cmdPost(configPath string, args []string, stdout, stderr io.Writer) int {
 	if err := cfg.CheckPost(); err != nil {
 		return fail(stderr, err)
 	}
+	if f.forwarded {
+		return cmdPostForwarded(configPath, cfg, f, stdin, stdout, stderr)
+	}
+	if cfg.Post.Mode == slackwatch.PostModeHub {
+		return forwardPostFromSatellite(cfg, f, stdin, stdout, stderr)
+	}
 	owner, _, code := resolveCallerOwner(cfg, f.owner.v, f.owner.set, f.unchecked, true, stderr)
 	if code != 0 {
 		return code
 	}
-	text, err := loadPostText(cfg, f.to, f.textFile, f.canned)
+	text, code := loadPostTextWithCheck(cfg, f, stdin, stderr)
+	if code != 0 {
+		return code
+	}
+	return submitToOutbox(configPath, cfg, submittedPost{
+		to: f.to, text: text, canned: f.canned, owner: owner, ownerUnchecked: f.unchecked,
+		purpose: f.purpose, refs: f.refs, supersedes: f.supersedes, allowDuplicate: f.allowDuplicate,
+	}, f.asJSON, stdout, stderr)
+}
+
+func cmdPostForwarded(configPath string, cfg slackwatch.Config, f postFlags, stdin io.Reader, stdout, stderr io.Writer) int {
+	if cfg.Post.Mode == slackwatch.PostModeHub {
+		return fail(stderr, errors.New("post --forwarded cannot run when post.mode is hub"))
+	}
+	req, err := slackwatch.DecodeForwardedDraft(stdin)
 	if err != nil {
+		return usageErr(stderr, err)
+	}
+	if req.Canned != "" {
+		if err := validateCannedDestination(cfg, req.To, req.Canned); err != nil {
+			return fail(stderr, err)
+		}
+	}
+	return submitToOutbox(configPath, cfg, submittedPost{
+		to: req.To, text: req.Text, canned: req.Canned, owner: req.Owner, ownerUnchecked: req.OwnerUnchecked,
+		purpose: req.Purpose, refs: req.Refs, supersedes: req.Supersedes, allowDuplicate: req.AllowDuplicate,
+	}, f.asJSON, stdout, stderr)
+}
+
+func forwardPostFromSatellite(cfg slackwatch.Config, f postFlags, stdin io.Reader, stdout, stderr io.Writer) int {
+	owner, _, code := resolveCallerOwner(cfg, f.owner.v, f.owner.set, f.unchecked, true, stderr)
+	if code != 0 {
+		return code
+	}
+	req := slackwatch.ForwardedDraft{
+		To: f.to, Canned: f.canned, Owner: owner, OwnerUnchecked: f.unchecked,
+		Purpose: f.purpose, Refs: f.refs, Supersedes: f.supersedes, AllowDuplicate: f.allowDuplicate,
+	}
+	if f.canned == "" {
+		text, code := loadPlainPostText(f, stdin, stderr)
+		if code != 0 {
+			return code
+		}
+		req.Text = text
+		req.SHA256 = slackwatch.TextHash(text)
+	}
+	rec, err := slackwatch.ForwardDraft(context.Background(), cfg.Post.HubCommand, req)
+	if err != nil {
+		if hubErr, ok := errors.AsType[*slackwatch.HubError](err); ok {
+			if hubErr.Stderr != "" {
+				fmt.Fprintln(stderr, hubErr.Stderr)
+			} else {
+				fmt.Fprintf(stderr, "slackwatch: %v\n", err)
+			}
+			return hubErr.ExitCode
+		}
 		return fail(stderr, err)
 	}
-	return withOutbox(configPath, stderr, func(o *slackwatch.Outbox) error {
-		d, err := destination(cfg, o.Store, f.to, stderr)
+	return printPostResult(stdout, stderr, rec, f.asJSON)
+}
+
+func submitToOutbox(configPath string, cfg slackwatch.Config, in submittedPost, asJSON bool, stdout, stderr io.Writer) int {
+	var created slackwatch.OutboxRecord
+	if code := withOutbox(configPath, stderr, func(o *slackwatch.Outbox) error {
+		d, err := destination(cfg, o.Store, in.to, stderr)
 		if err != nil {
 			return err
 		}
-		d.Text, d.CannedID, d.Owner, d.Purpose, d.Refs = text, f.canned, owner, f.purpose, f.refs
-		d.Supersedes, d.AllowDuplicate, d.OwnerUnchecked = f.supersedes, f.allowDuplicate, f.unchecked
+		d.Text, d.CannedID, d.Owner, d.Purpose, d.Refs = in.text, in.canned, in.owner, in.purpose, in.refs
+		d.Supersedes, d.AllowDuplicate, d.OwnerUnchecked = in.supersedes, in.allowDuplicate, in.ownerUnchecked
 		r, err := o.Submit(context.Background(), d)
 		if err != nil {
 			return err //nolint:wrapcheck // Already descriptive.
 		}
-		if f.asJSON {
-			if code := writeJSON(stdout, stderr, r); code != 0 {
-				return errors.New("write JSON")
-			}
-			return nil
-		}
-		if r.CannedID != "" {
-			printCannedSubmit(stdout, r)
-			return nil
-		}
-		fmt.Fprintf(stdout, "outbox %d pending approval in decide item %s\n", r.ID, r.DecideID)
+		created = r
 		return nil
-	})
+	}); code != 0 {
+		return code
+	}
+	return printPostResult(stdout, stderr, created, asJSON)
 }
 
-func loadPostText(cfg slackwatch.Config, to, textFile, canned string) (string, error) {
-	if canned != "" {
-		entry, ok := cfg.CannedByID(canned)
-		if !ok {
-			return "", fmt.Errorf("unknown canned response %q", canned)
-		}
-		if !strings.Contains(to, "://") {
-			return "", fmt.Errorf("canned response %q (%s) requires a thread permalink, not a channel, DM, or user", entry.ID, entry.Scope)
-		}
-		return "", nil
+func printPostResult(stdout, stderr io.Writer, r slackwatch.OutboxRecord, asJSON bool) int {
+	if asJSON {
+		return writeJSON(stdout, stderr, r)
 	}
-	text, err := os.ReadFile(textFile)
-	if err != nil {
-		return "", fmt.Errorf("read --text-file: %w", err)
+	if r.CannedID != "" {
+		printCannedSubmit(stdout, r)
+		return 0
 	}
-	return string(text), nil
+	fmt.Fprintf(stdout, "outbox %d pending approval in decide item %s\n", r.ID, r.DecideID)
+	return 0
+}
+
+func loadPostTextWithCheck(cfg slackwatch.Config, f postFlags, stdin io.Reader, stderr io.Writer) (string, int) {
+	if f.canned != "" {
+		if err := validateCannedDestination(cfg, f.to, f.canned); err != nil {
+			return "", fail(stderr, err)
+		}
+		return "", 0
+	}
+	return loadPlainPostText(f, stdin, stderr)
+}
+
+func validateCannedDestination(cfg slackwatch.Config, to, canned string) error {
+	entry, ok := cfg.CannedByID(canned)
+	if !ok {
+		return fmt.Errorf("unknown canned response %q", canned)
+	}
+	if !strings.Contains(to, "://") {
+		return fmt.Errorf("canned response %q (%s) requires a thread permalink, not a channel, DM, or user", entry.ID, entry.Scope)
+	}
+	return nil
+}
+
+func loadPlainPostText(f postFlags, stdin io.Reader, stderr io.Writer) (string, int) {
+	var (
+		raw []byte
+		err error
+	)
+	if f.stdin {
+		raw, err = io.ReadAll(stdin)
+		if err != nil {
+			return "", fail(stderr, fmt.Errorf("read --stdin: %w", err))
+		}
+	} else {
+		raw, err = os.ReadFile(f.textFile)
+		if err != nil {
+			return "", fail(stderr, fmt.Errorf("read --text-file: %w", err))
+		}
+	}
+	text := string(raw)
+	if err := slackwatch.ValidatePostText(text); err != nil {
+		return "", usageErr(stderr, err)
+	}
+	if f.sha256 != "" {
+		if got := slackwatch.TextHash(text); got != f.sha256 {
+			return "", usageErr(stderr, fmt.Errorf("sha256 mismatch: expected %q, got %q", f.sha256, got))
+		}
+	}
+	return text, 0
 }
 
 func printCannedSubmit(stdout io.Writer, r slackwatch.OutboxRecord) {
@@ -878,6 +1025,9 @@ func cmdPin(configPath string, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
+	if cfg.Post.Mode == slackwatch.PostModeHub {
+		return fail(stderr, errors.New("pin is not used in hub mode: the hub daemon holds the write token"))
+	}
 	if cfg.Post.ExpectUser == "" || cfg.Post.WriteTokenFile == "" {
 		return fail(stderr, errors.New("pin needs post.expectUser and post.writeTokenFile in slackwatch config"))
 	}
@@ -1002,7 +1152,7 @@ func pollOutbox(ctx context.Context, poll func(context.Context) error, interval 
 // fails the first poll at startup and every poll after it, even with
 // nothing pending. polled receives each poll result.
 func startOutbox(ctx context.Context, configPath string, cfg slackwatch.Config, store *slackwatch.Store, logger *slog.Logger, polled func(error)) {
-	if cfg.Post.Mode == "" {
+	if cfg.Post.Mode == "" || cfg.Post.Mode == slackwatch.PostModeHub {
 		return
 	}
 	if err := cfg.CheckPost(); err != nil {

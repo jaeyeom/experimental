@@ -39,10 +39,15 @@ type Status struct {
 	LastSweepError    string    `json:"lastSweepError"`
 	Undelivered       int       `json:"undelivered"`
 	// PostMode is post.mode, empty when posting is off. PostingDisabled
-	// is why direct posting is disabled. Outbox counts the records
-	// waiting on someone. The status command fills these.
+	// is why direct or hub posting is disabled. Poster and HubCommand
+	// name the remote poster in hub mode. Warnings lists actionable
+	// status warnings. Outbox counts the records waiting on someone. The
+	// status command fills these.
 	PostMode        string       `json:"postMode"`
 	PostingDisabled string       `json:"postingDisabled,omitempty"`
+	Poster          string       `json:"poster,omitempty"`
+	HubCommand      []string     `json:"hubCommand,omitempty"`
+	Warnings        []string     `json:"warnings,omitempty"`
 	Outbox          OutboxCounts `json:"outbox"`
 	// OutboxPoll is the result of serve's last outbox poll, zero when
 	// it has not polled.
@@ -82,11 +87,13 @@ func (p OutboxPoll) Failing() bool {
 	return !p.OK && !p.FailingSince.IsZero()
 }
 
-// Healthy reports whether the server is up with a fresh heartbeat and
-// every notification was delivered, posting is not disabled, and the
-// latest outbox poll did not fail. A reconnecting server is up.
+// Healthy reports whether the server is up with a fresh heartbeat (or
+// down in hub mode, where posting runs on the hub), every notification
+// was delivered, posting is not disabled, and the latest outbox poll
+// did not fail. A reconnecting server is up.
 func (st Status) Healthy() bool {
-	return st.State != ConnDown && st.State != ConnStale && st.Undelivered == 0 && st.PostingDisabled == "" &&
+	serverOK := (st.State != ConnDown && st.State != ConnStale) || (st.PostMode == PostModeHub && st.State == ConnDown)
+	return serverOK && st.Undelivered == 0 && st.PostingDisabled == "" &&
 		!st.OutboxPoll.Failing()
 }
 

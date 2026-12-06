@@ -54,7 +54,7 @@ func runSkillWithPostMode(t *testing.T, mode string) string {
 }
 
 func TestSkillPostMode(t *testing.T) {
-	for _, mode := range []string{"handoff", "direct"} {
+	for _, mode := range []string{"handoff", "direct", "hub"} {
 		out := runSkillWithPostMode(t, mode)
 		for _, want := range []string{
 			"Do not post to Slack yourself.",
@@ -77,6 +77,10 @@ func TestSkillPostMode(t *testing.T) {
 		bold := strings.Contains(out, "convert `*bold*` to `**bold**`")
 		if bold != (mode == "handoff") {
 			t.Errorf("%s skill tells the connector to convert bold = %v\n%s", mode, bold, out)
+		}
+		hub := strings.Contains(out, "In hub mode") && strings.Contains(out, "outcome notices only")
+		if hub != (mode == "hub") {
+			t.Errorf("%s skill has hub note = %v\n%s", mode, hub, out)
 		}
 	}
 }
@@ -229,7 +233,8 @@ func TestSkillMatchesHelp(t *testing.T) {
 	set := runSkillWithOutbox(t, "ops/outbox")
 	handoff := runSkillWithPostMode(t, "handoff")
 	direct := runSkillWithPostMode(t, "direct")
-	for _, skill := range []string{unset, set, handoff, direct} {
+	hub := runSkillWithPostMode(t, "hub")
+	for _, skill := range []string{unset, set, handoff, direct, hub} {
 		out := skillCode(skill)
 		cmds := matches(subcommandRE, out)
 		if len(cmds) == 0 {

@@ -19,6 +19,10 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithStdin(args, os.Stdin, stdout, stderr)
+}
+
+func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("slackwatch", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { usage(stderr) }
@@ -52,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		code, _ := newSlackwatchTool(configPath).Handle(context.Background(), args, stdout, stderr)
 		return code
+	case "post":
+		return cmdPostWithStdin(configPath, args[1:], stdin, stdout, stderr)
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
@@ -112,11 +118,13 @@ Commands:
                       record a triage outcome on an inbound notice (the id is in the notification)
   slackwatch digest --since DUR|DATE [--outcome no-action|handled|escalated] [--json]
                       marked notices in the window, grouped by channel
-  slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --canned ID [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]
+  slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --stdin | --canned ID [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]
+  slackwatch post --forwarded [--json]
                       submit a draft; it is posted only after the user approves
                       the exact text and destination in decide (needs post.mode).
-                      --canned posts a pre-approved text from config without a
-                      decide item (thread permalink only)
+                      In hub mode, forwards the draft to the hub outbox without
+                      storing locally. --canned posts a pre-approved text from
+                      config without a decide item (thread permalink only).
   slackwatch canned ls [--json]
                       list configured canned responses, hashes, and use counts
   slackwatch outbox ls [--state S] [--json]

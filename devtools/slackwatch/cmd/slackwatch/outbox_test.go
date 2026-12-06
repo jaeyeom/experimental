@@ -1580,3 +1580,328 @@ func TestPostDuplicateRefusedWithExit2AndAllowDuplicate(t *testing.T) {
 		t.Fatalf("after cancel post = %q", out)
 	}
 }
+
+func runCLIWithStdin(cfg, stdin string, args ...string) (string, string, int) {
+	var stdout, stderr bytes.Buffer
+	code := runWithStdin(append([]string{"--config", cfg}, args...), strings.NewReader(stdin), &stdout, &stderr)
+	return stdout.String(), stderr.String(), code
+}
+
+func writeExeScript(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil { //nolint:gosec // G306: test helper script must be executable.
+		t.Fatal(err)
+	}
+}
+
+func setupSubprocessHubEnv(t *testing.T) (hubEnv *postEnv, decideDir, transportScript, ownerScript string) {
+	t.Helper()
+	hubEnv = newDirectEnv(t, "")
+	// Restore the real DecideCLI runner so both the hub subprocess and in-process
+	// hub Poll share decideDir on disk.
+	newDecider = func(cfg slackwatch.Config) slackwatch.Decider {
+		return slackwatch.DecideCLI{
+			Run:        slackwatch.ExecDecide(cfg.DecideArgv()),
+			Owner:      cfg.Post.DecideOwnerOrDefault(),
+			NotifyPane: cfg.Post.DecideNotifyPane,
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decideDir = filepath.Join(hubEnv.dir, "decide-items")
+	if err := os.MkdirAll(decideDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	decideScript := filepath.Join(hubEnv.dir, "fake-decide.sh")
+	writeExeScript(t, decideScript, fmt.Sprintf("#!/bin/sh\nunset SLACKWATCH_TEST_CLI SLACKWATCH_TEST_SLACK_URL\nexport SLACKWATCH_TEST_DECIDE_DIR=%q\nexec %q \"$@\"\n", decideDir, exe))
+
+	hubOwnerScript := filepath.Join(hubEnv.dir, "hub-owner.sh")
+	writeExeScript(t, hubOwnerScript, "#!/bin/sh\nprintf 'hub-only-agent\\n'\n")
+
+	ownerScript = filepath.Join(hubEnv.dir, "sat-owner.sh")
+	writeExeScript(t, ownerScript, "#!/bin/sh\nprintf 'sat-agent\\n'\n")
+
+	hubEnv.putConfig("decideCommand", []string{decideScript})
+	hubEnv.putConfig("ownerCheckCommand", hubOwnerScript)
+
+	transportScript = filepath.Join(hubEnv.dir, "hub-transport.sh")
+	writeExeScript(t, transportScript, fmt.Sprintf(
+		"#!/bin/sh\nexport SLACKWATCH_TEST_CLI=1\nexport SLACKWATCH_TEST_SLACK_URL=%q\nexec %q --config %q \"$@\"\n",
+		slackAPIURL, exe, hubEnv.cfg,
+	))
+	return hubEnv, decideDir, transportScript, ownerScript
+}
+
+func TestPostStdinAndSHA256Flag(t *testing.T) {
+	e := newDirectEnv(t, "")
+	const rawText = "Exact stdin draft &\n  with indent  \n"
+	wantHash := slackwatch.TextHash(rawText)
+
+	// Mutual exclusions and missing inputs fail with exit 2.
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"text-file and stdin", []string{"post", "--to", "C0123", "--text-file", e.textFile, "--stdin", "--owner", "agent-1", "--purpose", "p"}},
+		{"canned and sha256", []string{"post", "--canned", "x", "--sha256", wantHash, "--to", cmdPostedLink, "--owner", "agent-1", "--purpose", "p"}},
+		{"forwarded and to", []string{"post", "--forwarded", "--to", "C0123"}},
+	} {
+		if _, _, code := runCLIWithStdin(e.cfg, rawText, tc.args...); code != 2 {
+			t.Errorf("%s: code = %d, want 2", tc.name, code)
+		}
+	}
+
+	// Mismatched --sha256 fails with exit 2 without creating a record.
+	if _, errOut, code := runCLIWithStdin(e.cfg, rawText,
+		"post", "--to", "C0123", "--stdin", "--sha256", "0000", "--owner", "agent-1", "--purpose", "bad hash"); code != 2 || !strings.Contains(errOut, "sha256 mismatch") {
+		t.Fatalf("bad sha256 = %d stderr=%q, want exit 2 + sha256 mismatch", code, errOut)
+	}
+	if ls := e.ok("outbox", "ls", "--json"); ls != "[]\n" {
+		t.Fatalf("bad sha256 left local records: %s", ls)
+	}
+
+	// Matching --sha256 with --stdin stores the exact bytes verbatim.
+	out, errOut, code := runCLIWithStdin(e.cfg, rawText,
+		"post", "--to", "C0123", "--stdin", "--sha256", strings.ToUpper(wantHash), "--owner", "agent-1", "--purpose", "exact stdin", "--json")
+	if code != 0 {
+		t.Fatalf("stdin post failed: code=%d stderr=%q", code, errOut)
+	}
+	var r slackwatch.OutboxRecord
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if r.Text != rawText || r.TextHash != wantHash {
+		t.Errorf("stored = (%q, %q), want (%q, %q)", r.Text, r.TextHash, rawText, wantHash)
+	}
+}
+
+func TestSatelliteHubEndToEndWorkflow(t *testing.T) {
+	hubEnv, decideDir, transportScript, satOwnerScript := setupSubprocessHubEnv(t)
+	addCannedConfig(t, hubEnv.cfg, []map[string]string{
+		{"id": "ack-note", "scope": "thread-reply-only", "text": "Canned reply text."},
+	})
+
+	satDir := t.TempDir()
+	satDB := filepath.Join(satDir, "sat.db")
+	satCfg := filepath.Join(satDir, "sat-config.json")
+	satJSON, err := json.Marshal(map[string]any{
+		"dbPath":            satDB,
+		"ownerCheckCommand": satOwnerScript,
+		"post": map[string]any{
+			"mode":       "hub",
+			"hubCommand": []string{transportScript},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, satCfg, string(satJSON))
+
+	// Satellite verifies --owner locally against satOwnerScript (different from hub's ownerCheckCommand).
+	if _, errOut, code := runCLIWithStdin(satCfg, "hello",
+		"post", "--to", "C0123", "--stdin", "--owner", "wrong-agent", "--purpose", "bad owner"); code != 2 || !strings.Contains(errOut, "sat-agent") {
+		t.Fatalf("bad satellite owner = %d stderr=%q, want exit 2 naming sat-agent", code, errOut)
+	}
+
+	const rawText = "Satellite draft & <exact> bytes\nLine 2  \n"
+	threadTarget := "https://acme.slack.com/archives/C0123/p1700000050000001"
+	out, errOut, code := runCLIWithStdin(satCfg, rawText,
+		"post", "--to", threadTarget, "--stdin", "--sha256", slackwatch.TextHash(rawText),
+		"--owner", "sat-agent", "--purpose", "hub workflow", "--ref", "#1297")
+	if code != 0 {
+		t.Fatalf("satellite post failed: code=%d stderr=%q", code, errOut)
+	}
+	if strings.TrimSpace(out) != "outbox 1 pending approval in decide item D-1" {
+		t.Fatalf("satellite post stdout = %q, want hub outbox 1 / D-1", out)
+	}
+	// Satellite has no write token and never creates or touches a local outbox database.
+	if _, statErr := os.Stat(satDB); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("satellite created local db %s unexpectedly: %v", satDB, statErr)
+	}
+
+	// Verify ONE decide item was filed on the hub with exact text and hash.
+	dRec, err := readFakeDecideRecord(decideDir, "D-1")
+	if err != nil {
+		t.Fatalf("read hub decide D-1: %v", err)
+	}
+	if dRec.Verbatim != rawText || !strings.Contains(dRec.Messages[0].Text, slackwatch.TextHash(rawText)[:8]) || !strings.Contains(dRec.Messages[0].Text, "Requested by: sat-agent") {
+		t.Fatalf("decide item = %+v", dRec)
+	}
+
+	// Duplicate submitted from satellite is refused by hub with exit 2 and names hub outbox 1.
+	dupOut, dupErr, dupCode := runCLIWithStdin(satCfg, rawText,
+		"post", "--to", threadTarget, "--stdin", "--owner", "sat-agent", "--purpose", "duplicate")
+	if dupCode != 2 || dupOut != "" || !strings.Contains(dupErr, "outbox 1") || !strings.Contains(dupErr, "pending") {
+		t.Fatalf("satellite duplicate: code=%d stdout=%q stderr=%q, want exit 2 naming outbox 1 pending", dupCode, dupOut, dupErr)
+	}
+
+	// Human approves via decide UI on the hub.
+	dRec.State = "answered"
+	dRec.Answer = &slackwatch.DecideAnswer{Value: "yes", Key: "yes", AnsweredBy: "human", Via: "ui"}
+	dRec.Messages = append(dRec.Messages, slackwatch.DecideMessage{
+		Author: "human", Text: "yes: Post as written", OptionKey: "yes", Via: "ui",
+	})
+	if err := writeFakeDecideRecord(decideDir, dRec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hub daemon polls and posts verbatim without any agent hop.
+	hubCfg, hubStore, err := openStore(hubEnv.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hubStore.Close() })
+	ob := newOutbox(hubEnv.cfg, hubCfg, hubStore, discardLogger(), nil)
+	if err := ob.Poll(context.Background()); err != nil {
+		t.Fatalf("hub Poll: %v", err)
+	}
+
+	if len(hubEnv.posts) != 1 || hubEnv.posts[0].Get("text") != rawText+"\n\n"+cmdFooter ||
+		hubEnv.posts[0].Get("channel") != "C0123" || hubEnv.posts[0].Get("thread_ts") != "1700000050.000001" {
+		t.Fatalf("hub chat.postMessage = %v", hubEnv.posts)
+	}
+	hubRec := hubEnv.record()
+	if hubRec.State != slackwatch.OutboxPosted || hubRec.WatchID == 0 || hubRec.Permalink == "" || !hubRec.DecideClosed {
+		t.Fatalf("hub record = %+v", hubRec)
+	}
+	w, err := hubStore.FindWatch(slackwatch.PostRef{WatchID: hubRec.WatchID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Owner != "sat-agent" || w.Source != slackwatch.SourceOutbox || w.Purpose != "hub workflow" ||
+		len(w.Refs) != 1 || w.Refs[0] != "#1297" || w.State != slackwatch.StateOpen {
+		t.Errorf("hub watch = %+v", w)
+	}
+	closedDecide, err := readFakeDecideRecord(decideDir, "D-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closedDecide.State != "done" || !strings.Contains(closedDecide.Outcome, hubRec.Permalink) {
+		t.Errorf("closed decide = %+v", closedDecide)
+	}
+	notes := hubEnv.notes()
+	if !strings.Contains(notes, "outbox-posted sat-agent") || !strings.Contains(notes, hubRec.Permalink) {
+		t.Errorf("notes missing informational outbox-posted for sat-agent:\n%s", notes)
+	}
+	if strings.Contains(notes, "outbox-ready") || strings.Contains(notes, "approved post ready:") {
+		t.Errorf("hub sent an agent handoff request unexpectedly:\n%s", notes)
+	}
+
+	// --owner-unchecked from satellite preserves ownerUnchecked on the hub record and decide prompt.
+	uncheckedOut, uncheckedErr, code := runCLIWithStdin(satCfg, "Unchecked draft text.",
+		"post", "--to", "C0123", "--stdin", "--owner", "external-owner", "--owner-unchecked", "--purpose", "unchecked", "--json")
+	if code != 0 {
+		t.Fatalf("unchecked satellite post = %d stderr=%q", code, uncheckedErr)
+	}
+	var uncheckedRec slackwatch.OutboxRecord
+	if err := json.Unmarshal([]byte(uncheckedOut), &uncheckedRec); err != nil {
+		t.Fatal(err)
+	}
+	if !uncheckedRec.OwnerUnchecked || uncheckedRec.Owner != "external-owner" {
+		t.Errorf("uncheckedRec = %+v", uncheckedRec)
+	}
+	dRec2, err := readFakeDecideRecord(decideDir, uncheckedRec.DecideID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dRec2.Messages[0].Text, "Requested by: external-owner (unchecked)") {
+		t.Errorf("decide question missing unchecked marker:\n%s", dRec2.Messages[0].Text)
+	}
+
+	// --canned forwarded from satellite uses hub's canned config.
+	cannedOut, cannedErr, code := runCLIWithStdin(satCfg, "",
+		"post", "--to", cmdPostedLink, "--canned", "ack-note", "--owner", "sat-agent", "--purpose", "canned over hub", "--json")
+	if code != 0 {
+		t.Fatalf("canned satellite post = %d stderr=%q", code, cannedErr)
+	}
+	var cannedRec slackwatch.OutboxRecord
+	if err := json.Unmarshal([]byte(cannedOut), &cannedRec); err != nil {
+		t.Fatal(err)
+	}
+	if cannedRec.State != slackwatch.OutboxPosted || cannedRec.CannedID != "ack-note" {
+		t.Errorf("cannedRec = %+v", cannedRec)
+	}
+
+	// startOutbox in hub mode must not start a local outbox poller or touch decide.
+	satCfgLoaded, satStore, err := openStore(satCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer satStore.Close()
+	polled := false
+	ctx, cancel := context.WithCancel(context.Background())
+	startOutbox(ctx, satCfg, satCfgLoaded, satStore, discardLogger(), func(error) { polled = true })
+	cancel()
+	if polled {
+		t.Error("startOutbox polled in hub mode")
+	}
+}
+
+func TestSatelliteHubFailuresAndIntegrity(t *testing.T) {
+	hubEnv, _, transportScript, ownerScript := setupSubprocessHubEnv(t)
+
+	// 1. Tampered transport script modifies text without updating sha256: hub refuses with exit 2.
+	tamperScript := filepath.Join(t.TempDir(), "tamper-hub.sh")
+	writeExeScript(t, tamperScript, fmt.Sprintf(
+		"#!/bin/sh\nsed 's/Original/Tampered/' | %q \"$@\"\n",
+		transportScript,
+	))
+	satDir := t.TempDir()
+	satDB := filepath.Join(satDir, "sat.db")
+	satCfg := filepath.Join(satDir, "sat-config.json")
+	writeFile(t, satCfg, fmt.Sprintf(`{"dbPath":%q,"ownerCheckCommand":%q,"post":{"mode":"hub","hubCommand":[%q]}}`, satDB, ownerScript, tamperScript))
+	if out, errOut, code := runCLIWithStdin(satCfg, "Original text",
+		"post", "--to", "C0123", "--stdin", "--owner", "sat-agent", "--purpose", "tamper"); code != 2 || out != "" || !strings.Contains(errOut, "sha256 mismatch") {
+		t.Fatalf("tampered transport: code=%d out=%q err=%q, want exit 2 + sha256 mismatch", code, out, errOut)
+	}
+	if _, err := os.Stat(satDB); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("tampered refusal touched local sat.db: %v", err)
+	}
+	if ls := hubEnv.ok("outbox", "ls", "--json"); ls != "[]\n" {
+		t.Fatalf("tampered draft stored on hub: %s", ls)
+	}
+
+	// 2. Unreachable / failing hub transport fails non-zero and NEVER falls back to local outbox.
+	for _, tc := range []struct {
+		name string
+		cmd  []string
+	}{
+		{"missing executable", []string{filepath.Join(satDir, "no-such-ssh")}},
+		{"failing transport", []string{"/bin/sh", "-c", "echo 'ssh: connect failed' >&2; exit 255"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath := filepath.Join(t.TempDir(), "sat.json")
+			dbPath := filepath.Join(t.TempDir(), "sat.db")
+			body, err := json.Marshal(map[string]any{
+				"dbPath":            dbPath,
+				"ownerCheckCommand": ownerScript,
+				"post":              map[string]any{"mode": "hub", "hubCommand": tc.cmd},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, cfgPath, string(body))
+			out, _, code := runCLIWithStdin(cfgPath, "Important message",
+				"post", "--to", "C0123", "--stdin", "--owner", "sat-agent", "--purpose", "unreachable")
+			if code == 0 || out != "" {
+				t.Fatalf("%s: code=%d out=%q, want non-zero with empty stdout", tc.name, code, out)
+			}
+			if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s: created local db %s instead of refusing", tc.name, dbPath)
+			}
+		})
+	}
+
+	// 3. Satellite in hub mode refuses forwarding loops (--forwarded) and `pin`.
+	loopCfg := filepath.Join(t.TempDir(), "hub-sat.json")
+	writeFile(t, loopCfg, fmt.Sprintf(`{"dbPath":%q,"post":{"mode":"hub","hubCommand":[%q]}}`, filepath.Join(t.TempDir(), "sat.db"), transportScript))
+	forwardedJSON := fmt.Sprintf(`{"to":"C0123","text":"hi","sha256":%q,"owner":"sat-agent","purpose":"loop"}`, slackwatch.TextHash("hi"))
+	if _, errOut, code := runCLIWithStdin(loopCfg, forwardedJSON, "post", "--forwarded", "--json"); code == 0 || !strings.Contains(errOut, "hub") {
+		t.Fatalf("forwarded into hub mode: code=%d stderr=%q", code, errOut)
+	}
+	if _, errOut, code := runCLIWithStdin(loopCfg, "", "pin"); code == 0 || !strings.Contains(errOut, "hub mode") {
+		t.Fatalf("pin in hub mode: code=%d stderr=%q", code, errOut)
+	}
+}

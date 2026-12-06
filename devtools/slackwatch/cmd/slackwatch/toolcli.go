@@ -68,6 +68,13 @@ func checkSlackwatchTokenFile(configPath string) toolcli.CheckResult {
 		}
 	}
 	if cfg.TokenFile == "" {
+		if cfg.Post.Mode == slackwatch.PostModeHub {
+			return toolcli.CheckResult{
+				Name:   "token-file",
+				Status: toolcli.StatusOK,
+				Detail: "not required in hub mode",
+			}
+		}
 		return toolcli.CheckResult{
 			Name:   "token-file",
 			Status: toolcli.StatusWarn,

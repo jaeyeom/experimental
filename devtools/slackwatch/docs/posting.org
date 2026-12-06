@@ -13,9 +13,20 @@ isolated behind ~slackwatch.OwnPostLinker~ so the inbound thread watcher
 stays decoupled), and notified via ~outbox.Transport~ / ~slackwatch.Notifier~.
 Posting is off until ~post.mode~ is set; without it, ~post~ refuses.
 
+Satellites without a Slack write token set ~post.mode~ to ~hub~ and
+configure ~post.hubCommand~ (for example ~["ssh", "hub", "slackwatch"]~).
+On a satellite, ~slackwatch post~ checks ~--owner~ locally against
+~ownerCheckCommand~, reads ~--text-file~ or ~--stdin~, verifies any
+~--sha256~, and forwards the draft JSON over ~post.hubCommand~ to
+~slackwatch post --forwarded --json~ on the hub. It prints the hub's
+outbox id on success, propagates hub exit codes (such as exit 2 on
+duplicate refusal), exits non-zero when the hub cannot be reached, and
+never falls back to a local outbox.
+
 | Command | Does |
 |---------+------|
-| ~post --to DEST (--text-file F \vert --canned ID) [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 when an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--canned~ posts a pre-approved text from config without a decide item (thread permalink only). ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --to DEST (--text-file F \vert --stdin \vert --canned ID) [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item (or forward it to the hub in ~hub~ mode). Prints the outbox id. Refuses with exit 2 when an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--canned~ posts a pre-approved text from config without a decide item (thread permalink only). ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --forwarded [--json]~ | Hub receiver used by ~post.hubCommand~: decode one forwarded draft JSON object from stdin, verify its SHA-256, preserve the satellite's ~owner~ and ~ownerUnchecked~ flags, and file it in the hub outbox. |
 | ~canned ls [--json]~ | List configured canned responses, their scopes, SHA-256 text hashes, and use counts. |
 | ~outbox ls [--state S] [--json]~ | List outbox records. |
 | ~outbox show <id> [--json]~ | Show a record, ending with its exact text. |
@@ -138,8 +149,11 @@ refuses and asks for the user id. ~im:write~ is not used.
      verbatim, and runs ~outbox posted <id> <permalink>~. slackwatch
      reads the message back with the read token and checks that the
      author is ~post.expectUser~ and the text matches.
-   - *direct:* after the identity check below, slackwatch calls
-     ~chat.postMessage~ with the text, a blank line, and ~post.footer~.
+   - *direct:* after the identity check below, the hub daemon checks
+     the stored SHA-256 hash and duplicates again, calls
+     ~chat.postMessage~ with the text, a blank line, and ~post.footer~,
+     and sends only an informational ~outbox-posted~ outcome notice to the
+     owner once posted (no agent is asked to act on the approval).
 6. *Watch.* The post is watched with ~--source outbox~ for the owner,
    with the purpose and refs, and the decide item is closed with the
    permalink.
@@ -292,6 +306,7 @@ returned it. The stored reason stays the Slack error.
 | ~cancelled~ | Withdrawn with ~outbox cancel~, its decide item was withdrawn or closed without an accepted pick before ~doneAt~, or its post was deleted (~outbox recheck~). ~status~ does not count it. |
 | ~failed~ | ~decide ask~ or ~chat.postMessage~ failed. ~outbox retry~, or a new ~post~ pick in its decide item, resumes it. |
 
-~status~ shows the posting mode and counts the ~pending~,
-~awaiting-handoff~, and ~needs-redraft~ records. It exits 1 while direct
-posting is disabled.
+~status~ shows the posting mode (and ~poster: hub~ in ~hub~ mode), counts the
+~pending~, ~awaiting-handoff~, and ~needs-redraft~ records locally (or
+~managed by hub~), and warns when ~direct~ mode has a ~down~ or ~stale~
+daemon. It exits 1 while direct posting is disabled.

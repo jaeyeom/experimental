@@ -25,6 +25,8 @@ When you get `approved post ready: <id>`, you are the posting agent:
 2. Check that your Slack connector posts as the user's own account. If it does not, stop and tell the user.
 3. Send it so that Slack stores exactly this text: for a standard-markdown connector, convert `*bold*` to `**bold**` and change nothing else.
 4. Run `slackwatch outbox posted <id> <permalink>`. slackwatch reads the post back and checks it.
+{{else if eq .PostMode "hub"}}
+In hub mode, `slackwatch post` forwards the draft (you can also pass `--stdin` instead of `--text-file`) directly to the hub outbox and stores nothing locally. The hub daemon posts after the user approves in decide and sends outcome notices only (`outbox-posted`, `outbox-cancelled`, `outbox-failed`). Do not run `slackwatch outbox` locally for forwarded drafts.
 {{end}}{{else if .Outbox}}
 Do not post to Slack yourself. Send one message to the outbox `{{.Outbox}}`:
 

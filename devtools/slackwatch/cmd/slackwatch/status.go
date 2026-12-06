@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -134,11 +135,8 @@ func cmdStatus(configPath string, args []string, stdout, stderr io.Writer) int {
 	if st.Outbox, err = store.OutboxCounts(); err != nil {
 		return fail(stderr, err)
 	}
-	st.PostMode = cfg.Post.Mode
-	if st.PostMode == slackwatch.PostModeDirect {
-		if st.PostingDisabled, err = store.PostingDisabled(); err != nil {
-			return fail(stderr, err)
-		}
+	if err := populatePostStatus(cfg, store, &st); err != nil {
+		return fail(stderr, err)
 	}
 	if *asJSON {
 		if code := writeJSON(stdout, stderr, st); code != 0 {
@@ -153,8 +151,36 @@ func cmdStatus(configPath string, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func populatePostStatus(cfg slackwatch.Config, store *slackwatch.Store, st *slackwatch.Status) error {
+	st.PostMode = cfg.Post.Mode
+	switch st.PostMode {
+	case slackwatch.PostModeDirect:
+		disabled, err := store.PostingDisabled()
+		if err != nil {
+			return err //nolint:wrapcheck // Store error is already descriptive.
+		}
+		st.PostingDisabled = disabled
+		if st.State == slackwatch.ConnDown || st.State == slackwatch.ConnStale {
+			st.Warnings = append(st.Warnings, fmt.Sprintf(
+				"post.mode is %s, but slackwatch serve is %s; drafts will sit unposted (run slackwatch serve here, or switch to post.mode %q)",
+				slackwatch.PostModeDirect, st.State, slackwatch.PostModeHub))
+		}
+	case slackwatch.PostModeHub:
+		st.Poster = slackwatch.PostModeHub
+		st.HubCommand = slices.Clone([]string(cfg.Post.HubCommand))
+		if err := cfg.CheckPost(); err != nil {
+			st.PostingDisabled = err.Error()
+		}
+	}
+	return nil
+}
+
 func printStatus(w io.Writer, st slackwatch.Status) {
-	fmt.Fprintf(w, "server: %s\n", st.State)
+	if st.PostMode == slackwatch.PostModeHub && st.State == slackwatch.ConnDown {
+		fmt.Fprintf(w, "server: %s (not required in hub mode)\n", st.State)
+	} else {
+		fmt.Fprintf(w, "server: %s\n", st.State)
+	}
 	if st.PID != 0 {
 		fmt.Fprintf(w, "pid: %d\n", st.PID)
 	}
@@ -164,6 +190,14 @@ func printStatus(w io.Writer, st slackwatch.Status) {
 	fmt.Fprintf(w, "last catch-up: %s\n", sweepResult(st.LastCatchUpAt, st.LastCatchUpError))
 	fmt.Fprintf(w, "last sweep: %s\n", sweepResult(st.LastSweepAt, st.LastSweepError))
 	fmt.Fprintf(w, "undelivered: %d\n", st.Undelivered)
+	printPostingStatus(w, st)
+	for _, warn := range st.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
+	printThreadsDeleted(w, st)
+}
+
+func printPostingStatus(w io.Writer, st slackwatch.Status) {
 	posting := st.PostMode
 	switch {
 	case posting == "":
@@ -172,23 +206,38 @@ func printStatus(w io.Writer, st slackwatch.Status) {
 		posting += " (disabled: " + st.PostingDisabled + ")"
 	}
 	fmt.Fprintf(w, "posting: %s\n", posting)
-	fmt.Fprintf(w, "outbox: %d pending, %d awaiting-handoff, %d needs-redraft\n",
-		st.Outbox.Pending, st.Outbox.AwaitingHandoff, st.Outbox.NeedsRedraft)
+	if st.Poster != "" {
+		if len(st.HubCommand) > 0 {
+			fmt.Fprintf(w, "poster: %s (%s)\n", st.Poster, strings.Join(st.HubCommand, " "))
+		} else {
+			fmt.Fprintf(w, "poster: %s\n", st.Poster)
+		}
+	}
+	if st.PostMode == slackwatch.PostModeHub {
+		fmt.Fprintln(w, "outbox: managed by hub")
+	} else {
+		fmt.Fprintf(w, "outbox: %d pending, %d awaiting-handoff, %d needs-redraft\n",
+			st.Outbox.Pending, st.Outbox.AwaitingHandoff, st.Outbox.NeedsRedraft)
+	}
 	switch p := st.OutboxPoll; {
 	case p.Failing():
 		fmt.Fprintf(w, "outbox poll: failing since %s: %s\n", localTime(p.FailingSince), p.LastError)
 	case p.OK:
 		fmt.Fprintf(w, "outbox poll: ok %s\n", localTime(p.LastOK))
 	}
-	if len(st.ThreadsDeleted) > 0 {
-		fmt.Fprintln(w, "closed: thread deleted")
-		for _, d := range st.ThreadsDeleted {
-			where := d.Permalink
-			if where == "" {
-				where = d.Channel + " " + d.ThreadTS
-			}
-			fmt.Fprintf(w, "  watch %d %s\n", d.ID, where)
+}
+
+func printThreadsDeleted(w io.Writer, st slackwatch.Status) {
+	if len(st.ThreadsDeleted) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "closed: thread deleted")
+	for _, d := range st.ThreadsDeleted {
+		where := d.Permalink
+		if where == "" {
+			where = d.Channel + " " + d.ThreadTS
 		}
+		fmt.Fprintf(w, "  watch %d %s\n", d.ID, where)
 	}
 }
 

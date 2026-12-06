@@ -1,6 +1,7 @@
 package slackwatch
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -137,5 +138,25 @@ func TestWriteStatusCountsUndelivered(t *testing.T) {
 	}
 	if st.Healthy() {
 		t.Error("status with undelivered notifications is healthy")
+	}
+}
+
+func TestHubModeStatusHealth(t *testing.T) {
+	if got := (Status{State: ConnDown, PostMode: PostModeHub}); !got.Healthy() {
+		t.Errorf("hub mode with daemon down reported unhealthy: %+v", got)
+	}
+	if got := (Status{State: ConnStale, PostMode: PostModeHub}); got.Healthy() {
+		t.Errorf("hub mode with stale daemon reported healthy: %+v", got)
+	}
+	if got := (Status{State: ConnDown, PostMode: PostModeHub, PostingDisabled: "hubCommand missing"}); got.Healthy() {
+		t.Errorf("hub mode with posting disabled reported healthy: %+v", got)
+	}
+	if got := (Status{State: ConnDown, PostMode: PostModeHub, Undelivered: 1}); got.Healthy() {
+		t.Errorf("hub mode with undelivered reported healthy: %+v", got)
+	}
+	var failing OutboxPoll
+	failing.Record(testNow(), errors.New("boom"))
+	if got := (Status{State: ConnDown, PostMode: PostModeHub, OutboxPoll: failing}); got.Healthy() {
+		t.Errorf("hub mode with failing poll reported healthy: %+v", got)
 	}
 }

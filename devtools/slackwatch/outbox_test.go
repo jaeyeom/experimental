@@ -1997,6 +1997,9 @@ func TestCheckPost(t *testing.T) {
 		{"direct footer partly removed", Config{FooterPattern: footer, Post: PostConfig{Mode: "direct", ExpectUser: "U1", WriteTokenFile: "f", Footer: "by agent"}}, "fully remove"},
 		{"handoff footer partly removed", Config{FooterPattern: footer, Post: PostConfig{Mode: "handoff", Agent: "a", ExpectUser: "U1", Footer: "by agent"}}, "fully remove"},
 		{"direct ok", Config{FooterPattern: footer, Post: PostConfig{Mode: "direct", ExpectUser: "U1", WriteTokenFile: "f", Footer: "agent"}}, ""},
+		{"hub no command", Config{Post: PostConfig{Mode: "hub"}}, "post.hubCommand"},
+		{"hub whitespace command", Config{Post: PostConfig{Mode: "hub", HubCommand: Command{"  "}}}, "post.hubCommand"},
+		{"hub ok without write credentials", Config{Post: PostConfig{Mode: "hub", HubCommand: Command{"ssh", "hub", "slackwatch"}}}, ""},
 	} {
 		err := tc.cfg.CheckPost()
 		if tc.want == "" {
@@ -3559,8 +3562,10 @@ func TestOutboxUsesSharedPkgOutboxFakeExecutorAndTransport(t *testing.T) {
 	}
 	f.dec.answer(r2.DecideID, DecideAnswer{Value: "make it shorter", AnsweredBy: "human", Via: "ui"})
 	f.poll(t)
-	if len(notices) != 1 || notices[0].State != EventOutboxRedraft || notices[0].Owner != "agent-1" {
-		t.Fatalf("notices = %+v, want 1 redraft notice", notices)
+	if len(notices) != 2 ||
+		notices[0].State != EventOutboxPosted || notices[0].Owner != "agent-1" ||
+		notices[1].State != EventOutboxRedraft || notices[1].Owner != "agent-1" {
+		t.Fatalf("notices = %+v, want posted then redraft notices", notices)
 	}
 }
 
@@ -4100,5 +4105,44 @@ func TestSubmitRecordsOwnerUnchecked(t *testing.T) {
 	}
 	if !r2.OwnerUnchecked {
 		t.Fatal("r2.OwnerUnchecked = false, want true")
+	}
+}
+
+func TestDirectModeNotifiesOutcomeOnlyOnHumanUIApproval(t *testing.T) {
+	f := newOutboxFixture(t, PostModeDirect)
+	r := f.submit(t)
+	f.dec.answer(r.DecideID, uiPost)
+	f.poll(t)
+
+	if ev := f.events(); len(ev) != 1 || ev[0] != EventOutboxPosted+">agent-1" {
+		t.Fatalf("events = %v, want [%s>agent-1]", ev, EventOutboxPosted)
+	}
+	note := f.rec.notes[0]
+	if strings.Contains(note.Message, "approved post ready:") {
+		t.Errorf("direct mode asked an agent to post: %q", note.Message)
+	}
+	if !strings.Contains(note.Message, "Posted Slack draft outbox") || note.PostLink == "" {
+		t.Errorf("note = %+v, want informational posted notice with permalink", note)
+	}
+}
+
+func TestOutboxRefusesLocalOperationsInHubMode(t *testing.T) {
+	f := newOutboxFixture(t, PostModeHub)
+	f.ob.Config.Post = PostConfig{Mode: PostModeHub, HubCommand: Command{"hub-sw"}}
+	f.ob.Config.FooterPattern = Regexp{}
+
+	if _, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", Text: approvedText, Owner: "agent-1", Purpose: "test",
+	}); err == nil || !strings.Contains(err.Error(), "hub") {
+		t.Errorf("Submit err = %v, want hub mode refusal", err)
+	}
+	if err := f.ob.Poll(context.Background()); err == nil || !strings.Contains(err.Error(), "hub") {
+		t.Errorf("Poll err = %v, want hub mode refusal", err)
+	}
+	if err := f.ob.Poke(context.Background(), "D-1"); err == nil || !strings.Contains(err.Error(), "hub") {
+		t.Errorf("Poke err = %v, want hub mode refusal", err)
+	}
+	if _, err := f.ob.Retry(context.Background(), 1, false); err == nil || !strings.Contains(err.Error(), "hub") {
+		t.Errorf("Retry err = %v, want hub mode refusal", err)
 	}
 }

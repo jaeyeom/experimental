@@ -250,3 +250,34 @@ func TestSlackwatchSkillInstallWithAndWithoutInbound(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorHubModeTokenFileOptional(t *testing.T) {
+	dir := isolateEnv(t)
+	cfgPath := filepath.Join(dir, "config.json")
+	writeFile(t, cfgPath, `{
+		"dbPath": "`+filepath.Join(dir, "slackwatch.db")+`",
+		"post": {"mode": "hub", "hubCommand": ["ssh", "hub", "slackwatch"]}
+	}`)
+	tool := newSlackwatchTool(cfgPath)
+	var out, errBuf bytes.Buffer
+	code, ok := tool.Handle(context.Background(), []string{"doctor", "--offline", "--json"}, &out, &errBuf)
+	if !ok {
+		t.Fatalf("doctor not handled: %s", errBuf.String())
+	}
+	var doc toolcli.DoctorOutput
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("decode doctor json: %v (code=%d out=%s)", err, code, out.String())
+	}
+	var found bool
+	for _, c := range doc.Checks {
+		if c.Name == "token-file" {
+			found = true
+			if c.Status != toolcli.StatusOK || !strings.Contains(c.Detail, "hub mode") {
+				t.Errorf("token-file check = %+v, want OK mentioning hub mode", c)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("doctor output missing token-file check: %+v", doc.Checks)
+	}
+}
