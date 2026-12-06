@@ -23,6 +23,7 @@ func TestDecodeForwardedDraft(t *testing.T) {
 		Refs:           []string{"#1297"},
 		Supersedes:     4,
 		AllowDuplicate: true,
+		AllowPlainAt:   true,
 	}
 	encoded, err := json.Marshal(good)
 	if err != nil {
@@ -33,7 +34,7 @@ func TestDecodeForwardedDraft(t *testing.T) {
 		t.Fatalf("DecodeForwardedDraft(valid): %v", err)
 	}
 	if got.Text != rawText || got.SHA256 != good.SHA256 || !got.OwnerUnchecked ||
-		!got.AllowDuplicate || got.Supersedes != 4 || !slices.Equal(got.Refs, good.Refs) {
+		!got.AllowDuplicate || !got.AllowPlainAt || got.Supersedes != 4 || !slices.Equal(got.Refs, good.Refs) {
 		t.Fatalf("got = %+v, want %+v", got, good)
 	}
 

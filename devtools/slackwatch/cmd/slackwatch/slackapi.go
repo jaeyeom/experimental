@@ -111,7 +111,13 @@ func (r slackReader) ListUsers(ctx context.Context, cursor string) (slackwatch.U
 		if u.ID == "" || u.Deleted {
 			continue
 		}
-		page.Users = append(page.Users, slackwatch.NamedUser{ID: u.ID, Name: u.Name, Display: u.Profile.DisplayName})
+		realName := u.RealName
+		if realName == "" {
+			realName = u.Profile.RealName
+		}
+		page.Users = append(page.Users, slackwatch.NamedUser{
+			ID: u.ID, Name: u.Name, Display: u.Profile.DisplayName, RealName: realName,
+		})
 	}
 	return page, nil
 }

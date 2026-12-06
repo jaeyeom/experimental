@@ -603,6 +603,9 @@ type Draft struct {
 	// repost when an identical pending, awaiting-handoff, or recently posted
 	// record already exists.
 	AllowDuplicate bool
+	// AllowPlainAt overrides the plain-text @mention check so a draft
+	// containing @Name without <@U…> can still be submitted.
+	AllowPlainAt bool
 	// OwnerUnchecked records that --owner-unchecked skipped owner
 	// verification when the draft was submitted.
 	OwnerUnchecked bool
@@ -643,6 +646,12 @@ type Outbox struct {
 	// Channels resolves a name after a cached id returns channel_not_found.
 	// Nil skips that retry.
 	Channels *ChannelLookup
+	// Users resolves plain @name mentions to <@U…> when post.resolveMentions
+	// is enabled. Nil skips resolution.
+	Users *UserLookup
+	// Names renders <@U…> mentions as @Name (U…) in the decide approval
+	// preview. Nil keeps raw tokens.
+	Names *Names
 	// BinaryReplaced reports whether the running daemon's executable was
 	// replaced on disk. Nil uses DefaultBinaryReplaced.
 	BinaryReplaced func() (bool, error)
@@ -716,6 +725,11 @@ func (o *Outbox) Submit(ctx context.Context, d Draft) (OutboxRecord, error) {
 	if err := validateDraft(d); err != nil {
 		return OutboxRecord{}, err
 	}
+	text, err := o.prepareSubmitText(ctx, cfg, d)
+	if err != nil {
+		return OutboxRecord{}, err
+	}
+	d.Text = text
 	now := o.now()
 	hash := TextHash(d.Text)
 	if err := o.checkSubmitDuplicate(cfg, d, hash, now); err != nil {
@@ -733,7 +747,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	if err != nil {
 		return OutboxRecord{}, fmt.Errorf("add outbox record: %w", err)
 	}
-	decideID, err := askOutboxDecide(ctx, o.Decide, cfg.Post.DecideOwnerOrDefault(), d.DecideParent, question(id, d, hash), d.Text)
+	preview := o.Names.MentionLabels(ctx, d.Text)
+	decideID, err := askOutboxDecide(ctx, o.Decide, cfg.Post.DecideOwnerOrDefault(), d.DecideParent, question(id, d, hash), preview)
 	if err != nil {
 		if _, merr := o.Store.moveOutbox(id, []string{OutboxPending}, outboxUpdate{state: OutboxFailed, reason: ptr(err.Error())}, now); merr != nil {
 			return OutboxRecord{}, errors.Join(err, merr)
@@ -749,6 +764,28 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 	}
 	return o.submitted(ctx, id)
+}
+
+func (o *Outbox) prepareSubmitText(ctx context.Context, cfg Config, d Draft) (string, error) {
+	text := d.Text
+	if cfg.Post.ResolveMentions && o.Users != nil {
+		resolved, err := resolveTextMentions(ctx, o.Users, text)
+		if err != nil {
+			o.logger().Warn("slackwatch post: resolve mentions failed; leaving text unchanged", "error", err)
+		}
+		text = resolved
+	}
+	policy := cfg.Post.PlainAtOrDefault()
+	if !d.AllowPlainAt && policy != PostPlainAtAllow {
+		if mentions := FindPlainAtMentions(text); len(mentions) > 0 {
+			if policy == PostPlainAtWarn {
+				o.logger().Warn("plain-text @mention found; use a Slack mention (<@U…>) or pass --allow-plain-at", "mentions", strings.Join(mentions, ", "))
+			} else {
+				return "", &PlainAtMentionError{Mentions: mentions}
+			}
+		}
+	}
+	return text, nil
 }
 
 func validateDraft(d Draft) error {
@@ -1173,7 +1210,8 @@ func (o *Outbox) ensureOptions(ctx context.Context, r OutboxRecord, item DecideI
 	if o.lostOptionsNoted(r.DecideID) {
 		return nil
 	}
-	if err := o.Decide.ReplyOptions(ctx, r.DecideID, question(r.ID, draftFrom(r), r.TextHash), r.Text); err != nil {
+	preview := o.Names.MentionLabels(ctx, r.Text)
+	if err := o.Decide.ReplyOptions(ctx, r.DecideID, question(r.ID, draftFrom(r), r.TextHash), preview); err != nil {
 		return fmt.Errorf("outbox %d: re-attach decide options: %w", r.ID, err)
 	}
 	o.logger().Warn("slackwatch outbox: decide item lost its options; re-attached", "outbox", r.ID, "decide", r.DecideID)

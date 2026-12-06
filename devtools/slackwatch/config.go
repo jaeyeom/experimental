@@ -286,6 +286,18 @@ func ValidPostSuccessReply(v string) bool {
 	return v == PostSuccessReplyNone || v == PostSuccessReplyReply
 }
 
+// Plain-at mention policies for PostConfig.PlainAt.
+const (
+	PostPlainAtRefuse = "refuse"
+	PostPlainAtWarn   = "warn"
+	PostPlainAtAllow  = "allow"
+)
+
+// ValidPostPlainAt reports whether v is a valid non-empty post.plainAt value.
+func ValidPostPlainAt(v string) bool {
+	return v == PostPlainAtRefuse || v == PostPlainAtWarn || v == PostPlainAtAllow
+}
+
 // ErrPostingOff means post.mode is not set.
 var ErrPostingOff = errors.New("posting is disabled: set post.mode to handoff, direct, or hub in slackwatch config")
 
@@ -300,7 +312,11 @@ var ErrPostingOff = errors.New("posting is disabled: set post.mode to handoff, d
 // StuckAfter is how long an approved record may wait unposted before
 // slackwatch replies on its decide item. SuccessReply is "none" (default,
 // close quietly) or "reply". DuplicateWindow is how long a posted record
-// blocks an identical resubmission (default 168h; 0s disables).
+// blocks an identical resubmission (default 168h; 0s disables). PlainAt
+// controls plain-text @mentions without a <@U…> token: "refuse" (default),
+// "warn", or "allow". ResolveMentions resolves plain @name mentions to
+// <@U…> at submit time before hashing and filing when users:read is
+// available.
 type PostConfig struct {
 	Mode           string  `json:"mode"`
 	Agent          string  `json:"agent"`
@@ -316,6 +332,8 @@ type PostConfig struct {
 	StuckAfter       Duration  `json:"stuckAfter"`
 	SuccessReply     string    `json:"successReply"`
 	DuplicateWindow  *Duration `json:"duplicateWindow"`
+	PlainAt          string    `json:"plainAt"`
+	ResolveMentions  bool      `json:"resolveMentions"`
 }
 
 // DecideOwnerOrDefault is the owner of the decide items slackwatch
@@ -350,6 +368,14 @@ func (p PostConfig) DuplicateWindowOrDefault() time.Duration {
 		return p.DuplicateWindow.Duration
 	}
 	return DefaultPostDuplicateWindow
+}
+
+// PlainAtOrDefault is PlainAt, or PostPlainAtRefuse when unset.
+func (p PostConfig) PlainAtOrDefault() string {
+	if p.PlainAt == "" {
+		return PostPlainAtRefuse
+	}
+	return p.PlainAt
 }
 
 // CheckPost reports whether the config allows posting. It returns
@@ -411,6 +437,9 @@ func (p PostConfig) validateOptions() error {
 	}
 	if p.DuplicateWindow != nil && p.DuplicateWindow.Duration < 0 {
 		return errors.New("post.duplicateWindow must not be negative")
+	}
+	if p.PlainAt != "" && !ValidPostPlainAt(p.PlainAt) {
+		return fmt.Errorf("post.plainAt %q must be %s, %s, or %s", p.PlainAt, PostPlainAtRefuse, PostPlainAtWarn, PostPlainAtAllow)
 	}
 	return nil
 }

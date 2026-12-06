@@ -118,7 +118,7 @@ Commands:
                       record a triage outcome on an inbound notice (the id is in the notification)
   slackwatch digest --since DUR|DATE [--outcome no-action|handled|escalated] [--json]
                       marked notices in the window, grouped by channel
-  slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --stdin | --canned ID [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]
+  slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --stdin | --canned ID [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--allow-plain-at] [--owner-unchecked] [--json]
   slackwatch post --forwarded [--json]
                       submit a draft; it is posted only after the user approves
                       the exact text and destination in decide (needs post.mode).

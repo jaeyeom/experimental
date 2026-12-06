@@ -131,6 +131,8 @@ type postEnv struct {
 	openErr     string // conversations.open error code; empty means ok
 	postChannel string // chat.postMessage response channel; empty uses the request
 	usersBody   string // users.list body; empty means the call is unexpected
+	userInfos   map[string]slackwatch.NamedUser
+	userInfoErr string
 	emails      map[string]string
 	// history overrides conversations.history. n counts calls from 0.
 	// Nil keeps the default readUser, readText, and latest ts.
@@ -189,6 +191,30 @@ func newPostEnv(t *testing.T, post func(dir string) map[string]any) *postEnv {
 				return
 			}
 			fmt.Fprint(w, e.usersBody)
+		case "users.info":
+			if e.userInfoErr != "" {
+				fmt.Fprintf(w, `{"ok":false,"error":%q}`, e.userInfoErr)
+				return
+			}
+			uid := r.Form.Get("user")
+			u, ok := e.userInfos[uid]
+			if !ok {
+				fmt.Fprint(w, `{"ok":false,"error":"user_not_found"}`)
+				return
+			}
+			resp, _ := json.Marshal(map[string]any{
+				"ok": true,
+				"user": map[string]any{
+					"id":        u.ID,
+					"name":      u.Name,
+					"real_name": u.RealName,
+					"profile": map[string]string{
+						"display_name": u.Display,
+						"real_name":    u.RealName,
+					},
+				},
+			})
+			_, _ = w.Write(resp)
 		case "users.lookupByEmail":
 			id := e.emails[r.Form.Get("email")]
 			if id == "" {
@@ -1903,5 +1929,165 @@ func TestSatelliteHubFailuresAndIntegrity(t *testing.T) {
 	}
 	if _, errOut, code := runCLIWithStdin(loopCfg, "", "pin"); code == 0 || !strings.Contains(errOut, "hub mode") {
 		t.Fatalf("pin in hub mode: code=%d stderr=%q", code, errOut)
+	}
+}
+
+func TestPostPlainAtGuardAndOverride(t *testing.T) {
+	e := newDirectEnv(t, "")
+	if _, errOut, code := runCLIWithStdin(e.cfg, "Hi @First Last, please review",
+		"post", "--to", "C0123", "--stdin", "--owner", "agent-1", "--purpose", "mention guard"); code != 2 ||
+		!strings.Contains(errOut, "@First Last") || !strings.Contains(errOut, "--allow-plain-at") {
+		t.Fatalf("plain-@ refuse = %d stderr=%q, want exit 2 naming @First Last and --allow-plain-at", code, errOut)
+	}
+	if ls := e.ok("outbox", "ls", "--json"); ls != "[]\n" {
+		t.Fatalf("refused draft stored in outbox: %s", ls)
+	}
+
+	// --allow-plain-at overrides the refusal.
+	out, errOut, code := runCLIWithStdin(e.cfg, "Hi @First Last, please review",
+		"post", "--to", "C0123", "--stdin", "--allow-plain-at", "--owner", "agent-1", "--purpose", "override", "--json")
+	if code != 0 {
+		t.Fatalf("override failed: code=%d stderr=%q", code, errOut)
+	}
+	var rec slackwatch.OutboxRecord
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Text != "Hi @First Last, please review" {
+		t.Errorf("stored text = %q", rec.Text)
+	}
+
+	// Emails and @here/@channel pass without --allow-plain-at.
+	if _, errOut, code := runCLIWithStdin(e.cfg, "Notify @here and @channel or email alice@Example.com",
+		"post", "--to", "C0123", "--stdin", "--owner", "agent-1", "--purpose", "safe mentions"); code != 0 {
+		t.Fatalf("safe @ text failed: code=%d stderr=%q", code, errOut)
+	}
+
+	// post.plainAt = "warn" prints warning to stderr and continues.
+	e.putConfig("post", map[string]any{
+		"mode":           "direct",
+		"expectUser":     cmdExpectUser,
+		"pinSalt":        "s4lt",
+		"tokenPin":       slackwatch.Pin("s4lt", cmdWriteToken),
+		"writeTokenFile": e.tokenFile,
+		"footer":         cmdFooter,
+		"plainAt":        "warn",
+	})
+	out, errOut, code = runCLIWithStdin(e.cfg, "Ping @Bob Builder",
+		"post", "--to", "C0123", "--stdin", "--owner", "agent-1", "--purpose", "warn mode")
+	if code != 0 || !strings.Contains(out, "outbox ") || !strings.Contains(errOut, "@Bob Builder") {
+		t.Fatalf("warn mode = %d out=%q err=%q, want exit 0 + @Bob Builder warning", code, out, errOut)
+	}
+
+	// --forwarded cannot combine with --allow-plain-at.
+	if _, _, code := runCLIWithStdin(e.cfg, `{}`, "post", "--forwarded", "--allow-plain-at"); code != 2 {
+		t.Fatalf("--forwarded --allow-plain-at exit = %d, want 2", code)
+	}
+}
+
+func TestPostPreviewAndResolveMentionsCLI(t *testing.T) {
+	e := newDirectEnv(t, "")
+	e.userInfos = map[string]slackwatch.NamedUser{
+		"U123": {ID: "U123", Name: "Alice", Display: "Alice"},
+	}
+
+	// 1. <@U123> passes, preview shows @Alice (U123), hash is over raw text.
+	const rawMention = "Hello <@U123>, please check."
+	out, errOut, code := runCLIWithStdin(e.cfg, rawMention,
+		"post", "--to", "C0123", "--stdin", "--owner", "agent-1", "--purpose", "real mention", "--json")
+	if code != 0 {
+		t.Fatalf("real mention post = %d stderr=%q", code, errOut)
+	}
+	var rec slackwatch.OutboxRecord
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Text != rawMention || rec.TextHash != slackwatch.TextHash(rawMention) {
+		t.Errorf("stored = (%q, %q), want raw (%q, %q)", rec.Text, rec.TextHash, rawMention, slackwatch.TextHash(rawMention))
+	}
+	if got := e.dec.verbatims[rec.DecideID]; got != "Hello @Alice (U123), please check." {
+		t.Errorf("preview = %q, want @Alice (U123)", got)
+	}
+
+	// 2. With resolveMentions: true and users:read, @First Last becomes <@U123>.
+	e.usersBody = usersListBody(`{"id":"U123","name":"alice","real_name":"First Last","profile":{"display_name":"Alice"}}`)
+	e.putConfig("post", map[string]any{
+		"mode":            "direct",
+		"expectUser":      cmdExpectUser,
+		"pinSalt":         "s4lt",
+		"tokenPin":        slackwatch.Pin("s4lt", cmdWriteToken),
+		"writeTokenFile":  e.tokenFile,
+		"footer":          cmdFooter,
+		"resolveMentions": true,
+		"plainAt":         "warn",
+	})
+	out, errOut, code = runCLIWithStdin(e.cfg, "Check with @First Last",
+		"post", "--to", "C0123", "--stdin", "--owner", "agent-1", "--purpose", "resolve mention", "--json")
+	if code != 0 {
+		t.Fatalf("resolve mention post = %d stderr=%q", code, errOut)
+	}
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatal(err)
+	}
+	const wantResolved = "Check with <@U123>"
+	if rec.Text != wantResolved || rec.TextHash != slackwatch.TextHash(wantResolved) {
+		t.Errorf("resolved stored = (%q, %q), want (%q, %q)", rec.Text, rec.TextHash, wantResolved, slackwatch.TextHash(wantResolved))
+	}
+	if got := e.dec.verbatims[rec.DecideID]; got != "Check with @Alice (U123)" {
+		t.Errorf("resolved preview = %q, want @Alice (U123)", got)
+	}
+
+	// 3. Without users:read (missing_scope), uncached @Other Name stays as is and warning applies.
+	e.usersBody = `{"ok":false,"error":"missing_scope"}`
+	out, errOut, code = runCLIWithStdin(e.cfg, "Check with @Other Name",
+		"post", "--to", "C0123", "--stdin", "--owner", "agent-1", "--purpose", "missing scope", "--json")
+	if code != 0 {
+		t.Fatalf("missing scope warn post = %d stderr=%q", code, errOut)
+	}
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Text != "Check with @Other Name" {
+		t.Errorf("missing scope text = %q, want unchanged", rec.Text)
+	}
+	if !strings.Contains(errOut, "@Other Name") {
+		t.Errorf("stderr = %q, want warning naming @Other Name", errOut)
+	}
+}
+
+func TestSatelliteHubPlainAtPropagation(t *testing.T) {
+	hubEnv, _, transportScript, ownerScript := setupSubprocessHubEnv(t)
+
+	satDir := t.TempDir()
+	satDB := filepath.Join(satDir, "sat.db")
+	satCfg := filepath.Join(satDir, "sat-config.json")
+	satJSON, err := json.Marshal(map[string]any{
+		"dbPath":            satDB,
+		"ownerCheckCommand": ownerScript,
+		"post": map[string]any{
+			"mode":       "hub",
+			"hubCommand": []string{transportScript},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, satCfg, string(satJSON))
+
+	// Plain @First Last is refused by the hub with exit 2 propagated to satellite.
+	if _, errOut, code := runCLIWithStdin(satCfg, "Hi @First Last",
+		"post", "--to", "C0123", "--stdin", "--owner", "sat-agent", "--purpose", "plain at"); code != 2 ||
+		!strings.Contains(errOut, "@First Last") || !strings.Contains(errOut, "--allow-plain-at") {
+		t.Fatalf("hub plain-@ refuse = %d stderr=%q, want exit 2", code, errOut)
+	}
+	if ls := hubEnv.ok("outbox", "ls", "--json"); ls != "[]\n" {
+		t.Fatalf("hub stored refused draft: %s", ls)
+	}
+
+	// --allow-plain-at propagates from satellite to hub.
+	out, errOut, code := runCLIWithStdin(satCfg, "Hi @First Last",
+		"post", "--to", "C0123", "--stdin", "--allow-plain-at", "--owner", "sat-agent", "--purpose", "allow plain at")
+	if code != 0 || !strings.Contains(out, "outbox 1") {
+		t.Fatalf("hub --allow-plain-at = %d out=%q stderr=%q", code, out, errOut)
 	}
 }

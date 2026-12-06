@@ -29,6 +29,7 @@ type ForwardedDraft struct {
 	Refs           []string `json:"refs,omitempty"`
 	Supersedes     int64    `json:"supersedes,omitempty"`
 	AllowDuplicate bool     `json:"allowDuplicate,omitempty"`
+	AllowPlainAt   bool     `json:"allowPlainAt,omitempty"`
 }
 
 // HubError reports a non-zero exit from the configured hub transport

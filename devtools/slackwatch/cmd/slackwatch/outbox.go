@@ -133,6 +133,10 @@ func newOutbox(configPath string, cfg slackwatch.Config, store *slackwatch.Store
 			logger.Info(fmt.Sprintf("rate limited, waiting %s…", d))
 		}
 	}
+	var info slackwatch.UserInfoGetter
+	if cfg.TokenFile != "" {
+		info = tokenUserInfo{cfg: cfg}
+	}
 	return &slackwatch.Outbox{
 		Store:    store,
 		Config:   cfg,
@@ -144,6 +148,8 @@ func newOutbox(configPath string, cfg slackwatch.Config, store *slackwatch.Store
 		Now:      time.Now,
 		Logger:   logger,
 		Channels: &lookup,
+		Users:    userLookup(cfg, store, stderr),
+		Names:    slackwatch.NewNames(cfg.Names, store, info, logger),
 	}
 }
 
@@ -156,7 +162,8 @@ func withOutbox(configPath string, stderr io.Writer, f func(*slackwatch.Outbox) 
 	defer store.Close()
 	if err := f(newOutbox(configPath, cfg, store, slog.New(slog.NewTextHandler(stderr, nil)), stderr)); err != nil {
 		var dup *slackwatch.DuplicatePostError
-		if errors.As(err, &dup) {
+		var plainAt *slackwatch.PlainAtMentionError
+		if errors.As(err, &dup) || errors.As(err, &plainAt) {
 			return usageErr(stderr, err)
 		}
 		return fail(stderr, err)
@@ -242,8 +249,16 @@ func scopeHint(to string, err error) error {
 }
 
 func resolveUser(cfg slackwatch.Config, store *slackwatch.Store, name string, stderr io.Writer) (string, error) {
-	if cfg.TokenFile == "" {
+	lookup := userLookup(cfg, store, stderr)
+	if lookup == nil {
 		return "", fmt.Errorf("resolving @%s needs tokenFile; pass the user id instead", name)
+	}
+	return lookup.UserID(context.Background(), name) //nolint:wrapcheck // Already names the user.
+}
+
+func userLookup(cfg slackwatch.Config, store *slackwatch.Store, stderr io.Writer) *slackwatch.UserLookup {
+	if cfg.TokenFile == "" {
+		return nil
 	}
 	lookup := slackwatch.UserLookup{
 		Store: store, List: tokenUserList{cfg: cfg}, Now: time.Now,
@@ -254,7 +269,7 @@ func resolveUser(cfg slackwatch.Config, store *slackwatch.Store, name string, st
 			fmt.Fprintf(stderr, "rate limited, waiting %s…\n", d)
 		}
 	}
-	return lookup.UserID(context.Background(), name) //nolint:wrapcheck // Already names the user.
+	return &lookup
 }
 
 func lookupEmail(cfg slackwatch.Config, email string) (string, error) {
@@ -278,12 +293,25 @@ func (t tokenUserList) ListUsers(ctx context.Context, cursor string) (slackwatch
 	return slackReader{api: api}.ListUsers(ctx, cursor)
 }
 
+// tokenUserInfo reads a single user with the user token.
+type tokenUserInfo struct {
+	cfg slackwatch.Config
+}
+
+func (t tokenUserInfo) UserInfo(ctx context.Context, id string) (slackwatch.NamedUser, error) {
+	api, err := readClient(t.cfg)
+	if err != nil {
+		return slackwatch.NamedUser{}, err
+	}
+	return slackReader{api: api}.UserInfo(ctx, id)
+}
+
 type postFlags struct {
-	to, textFile, canned, purpose, sha256               string
-	owner                                               optString
-	refs                                                stringList
-	supersedes                                          int64
-	stdin, forwarded, allowDuplicate, unchecked, asJSON bool
+	to, textFile, canned, purpose, sha256                             string
+	owner                                                             optString
+	refs                                                              stringList
+	supersedes                                                        int64
+	stdin, forwarded, allowDuplicate, allowPlainAt, unchecked, asJSON bool
 }
 
 type submittedPost struct {
@@ -296,6 +324,7 @@ type submittedPost struct {
 	refs           []string
 	supersedes     int64
 	allowDuplicate bool
+	allowPlainAt   bool
 }
 
 func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
@@ -312,6 +341,7 @@ func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 	fs.Var(&f.refs, "ref", "reference such as an issue or PR (repeatable)")
 	supersedes := fs.String("supersedes", "", "outbox id this draft replaces")
 	fs.BoolVar(&f.allowDuplicate, "allow-duplicate", false, "submit even when an identical pending, awaiting-handoff, or recently posted draft exists")
+	fs.BoolVar(&f.allowPlainAt, "allow-plain-at", false, "submit even when text contains plain-text @mentions without a <@U…> token")
 	fs.BoolVar(&f.unchecked, "owner-unchecked", false, "accept --owner without checking caller's held names (requires --owner)")
 	fs.BoolVar(&f.asJSON, "json", false, "print the outbox record as JSON")
 	pos, err := parseInterspersed(fs, args)
@@ -330,7 +360,7 @@ func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 func validateForwardedFlags(f postFlags, supersedes string, stderr io.Writer) (postFlags, int) {
 	if f.to != "" || f.textFile != "" || f.stdin || f.canned != "" || f.sha256 != "" ||
 		f.owner.set || f.purpose != "" || len(f.refs) > 0 || supersedes != "" ||
-		f.allowDuplicate || f.unchecked {
+		f.allowDuplicate || f.allowPlainAt || f.unchecked {
 		return f, usageErr(stderr, errors.New("--forwarded reads all draft fields from stdin and cannot be combined with draft flags"))
 	}
 	return f, 0
@@ -398,7 +428,8 @@ func cmdPostWithStdin(configPath string, args []string, stdin io.Reader, stdout,
 	}
 	return submitToOutbox(configPath, cfg, submittedPost{
 		to: f.to, text: text, canned: f.canned, owner: owner, ownerUnchecked: f.unchecked,
-		purpose: f.purpose, refs: f.refs, supersedes: f.supersedes, allowDuplicate: f.allowDuplicate,
+		purpose: f.purpose, refs: f.refs, supersedes: f.supersedes,
+		allowDuplicate: f.allowDuplicate, allowPlainAt: f.allowPlainAt,
 	}, f.asJSON, stdout, stderr)
 }
 
@@ -417,7 +448,8 @@ func cmdPostForwarded(configPath string, cfg slackwatch.Config, f postFlags, std
 	}
 	return submitToOutbox(configPath, cfg, submittedPost{
 		to: req.To, text: req.Text, canned: req.Canned, owner: req.Owner, ownerUnchecked: req.OwnerUnchecked,
-		purpose: req.Purpose, refs: req.Refs, supersedes: req.Supersedes, allowDuplicate: req.AllowDuplicate,
+		purpose: req.Purpose, refs: req.Refs, supersedes: req.Supersedes,
+		allowDuplicate: req.AllowDuplicate, allowPlainAt: req.AllowPlainAt,
 	}, f.asJSON, stdout, stderr)
 }
 
@@ -428,7 +460,8 @@ func forwardPostFromSatellite(cfg slackwatch.Config, f postFlags, stdin io.Reade
 	}
 	req := slackwatch.ForwardedDraft{
 		To: f.to, Canned: f.canned, Owner: owner, OwnerUnchecked: f.unchecked,
-		Purpose: f.purpose, Refs: f.refs, Supersedes: f.supersedes, AllowDuplicate: f.allowDuplicate,
+		Purpose: f.purpose, Refs: f.refs, Supersedes: f.supersedes,
+		AllowDuplicate: f.allowDuplicate, AllowPlainAt: f.allowPlainAt,
 	}
 	if f.canned == "" {
 		text, code := loadPlainPostText(f, stdin, stderr)
@@ -461,7 +494,7 @@ func submitToOutbox(configPath string, cfg slackwatch.Config, in submittedPost, 
 			return err
 		}
 		d.Text, d.CannedID, d.Owner, d.Purpose, d.Refs = in.text, in.canned, in.owner, in.purpose, in.refs
-		d.Supersedes, d.AllowDuplicate, d.OwnerUnchecked = in.supersedes, in.allowDuplicate, in.ownerUnchecked
+		d.Supersedes, d.AllowDuplicate, d.AllowPlainAt, d.OwnerUnchecked = in.supersedes, in.allowDuplicate, in.allowPlainAt, in.ownerUnchecked
 		r, err := o.Submit(context.Background(), d)
 		if err != nil {
 			return err //nolint:wrapcheck // Already descriptive.

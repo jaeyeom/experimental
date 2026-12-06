@@ -429,3 +429,27 @@ func TestLoadConfigPostHubCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigPostPlainAtAndResolveMentions(t *testing.T) {
+	cfg, err := LoadConfig(filepath.Join(t.TempDir(), "missing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Post.PlainAtOrDefault() != PostPlainAtRefuse || cfg.Post.ResolveMentions {
+		t.Errorf("defaults = (%q, %v), want (%q, false)", cfg.Post.PlainAtOrDefault(), cfg.Post.ResolveMentions, PostPlainAtRefuse)
+	}
+	for _, policy := range []string{PostPlainAtRefuse, PostPlainAtWarn, PostPlainAtAllow} {
+		p := writeFile(t, "ok-"+policy+".json", `{"post": {"plainAt": "`+policy+`", "resolveMentions": true}}`, 0o600)
+		got, err := LoadConfig(p)
+		if err != nil {
+			t.Fatalf("%s: %v", policy, err)
+		}
+		if got.Post.PlainAtOrDefault() != policy || !got.Post.ResolveMentions {
+			t.Errorf("policy %s = %+v", policy, got.Post)
+		}
+	}
+	bad := writeFile(t, "bad-plain-at.json", `{"post": {"plainAt": "ignore"}}`, 0o600)
+	if _, err := LoadConfig(bad); err == nil {
+		t.Fatal("expected error for unknown post.plainAt")
+	}
+}

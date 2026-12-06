@@ -25,7 +25,7 @@ never falls back to a local outbox.
 
 | Command | Does |
 |---------+------|
-| ~post --to DEST (--text-file F \vert --stdin \vert --canned ID) [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item (or forward it to the hub in ~hub~ mode). Prints the outbox id. Refuses with exit 2 when an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--canned~ posts a pre-approved text from config without a decide item (thread permalink only). ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --to DEST (--text-file F \vert --stdin \vert --canned ID) [--sha256 HEX] [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--allow-plain-at] [--owner-unchecked] [--json]~ | Store the draft and file its decide item (or forward it to the hub in ~hub~ mode). Prints the outbox id. Refuses with exit 2 when an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. Refuses with exit 2 (or warns when ~post.plainAt~ is ~warn~) on plain-text ~@Name~ mentions without a ~<@U…>~ token; ~--allow-plain-at~ overrides. ~--canned~ posts a pre-approved text from config without a decide item (thread permalink only). ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
 | ~post --forwarded [--json]~ | Hub receiver used by ~post.hubCommand~: decode one forwarded draft JSON object from stdin, verify its SHA-256, preserve the satellite's ~owner~ and ~ownerUnchecked~ flags, and file it in the hub outbox. |
 | ~canned ls [--json]~ | List configured canned responses, their scopes, SHA-256 text hashes, and use counts. |
 | ~outbox ls [--state S] [--json]~ | List outbox records. |
@@ -50,7 +50,16 @@ refuses and asks for the user id. ~im:write~ is not used.
    omitting ~--owner~ uses the single held name and fails with exit 2 if
    zero or multiple names are held. ~--owner-unchecked~ requires
    ~--owner~, skips the check, and records ~owner_unchecked~
-   (~ownerUnchecked~) on the outbox record. ~post~ then computes
+   (~ownerUnchecked~) on the outbox record. When ~post.resolveMentions~
+   is ~true~ and ~users:read~ is available, ~post~ resolves plain
+   ~@name~ mentions in the text to ~<@U…>~ before hashing and filing;
+   if the scope is missing or a name is unknown or ambiguous, that
+   ~@name~ is left unchanged. Unless ~--allow-plain-at~ is passed or
+   ~post.plainAt~ is ~allow~, ~post~ then checks for plain-text
+   ~@Name~ mentions (capitalized word after ~@~, ignoring email
+   addresses, URLs, code spans, ~<@U…>~ tokens, and ~@here~ /
+   ~@channel~ / ~@everyone~): ~refuse~ (default) exits 2 and ~warn~
+   logs to stderr and continues. ~post~ then computes
    ~(channel, thread_ts, sha256(text))~. Unless ~--allow-duplicate~ is
    passed (or the draft replaces that record via ~--supersedes~), it
    refuses with exit 2 and names the existing record (id, state, and
@@ -80,9 +89,10 @@ refuses and asks for the user id. ~im:write~ is not used.
      command again without it.
 
    The question shows the destination (and the thread permalink), the
-   text in a quoted block, the owner (marked ~(unchecked)~ when
-   ~--owner-unchecked~ was used), the purpose, and the first 8 hex
-   digits of the hash.
+   text in a quoted block (with each ~<@U…>~ rendered as ~@Name (U…)~
+   via ~names~ while the hash and stored text keep raw tokens), the
+   owner (marked ~(unchecked)~ when ~--owner-unchecked~ was used), the
+   purpose, and the first 8 hex digits of the hash.
 
    ~HERDR_PANE_ID~ is the [[https://herdr.dev/][herdr]] pane id of this process.
    ~DECIDE_AS_HANDLE~ is the handle ~herdr:<machine>/<session>/<pane>~

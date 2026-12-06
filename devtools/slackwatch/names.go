@@ -115,13 +115,27 @@ var mentionRE = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 // Mentions rewrites each <@U…> in text to @Name. An unknown id keeps
 // its original form.
 func (n *Names) Mentions(ctx context.Context, text string) string {
+	return n.replaceMentions(ctx, text, func(name, _ string) string {
+		return "@" + name
+	})
+}
+
+// MentionLabels rewrites each <@U…> in text to @Name (U…). An unknown id
+// keeps its original form.
+func (n *Names) MentionLabels(ctx context.Context, text string) string {
+	return n.replaceMentions(ctx, text, func(name, id string) string {
+		return "@" + name + " (" + id + ")"
+	})
+}
+
+func (n *Names) replaceMentions(ctx context.Context, text string, format func(name, id string) string) string {
 	if n == nil || !strings.Contains(text, "<@") {
 		return text
 	}
 	return mentionRE.ReplaceAllStringFunc(text, func(m string) string {
 		id := mentionRE.FindStringSubmatch(m)[1]
 		if name := n.Name(ctx, id); name != "" {
-			return "@" + name
+			return format(name, id)
 		}
 		return m
 	})

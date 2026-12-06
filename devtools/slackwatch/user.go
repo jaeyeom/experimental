@@ -13,9 +13,10 @@ import (
 // NamedUser is one Slack user as users.list returns it.
 // Display is the profile display name. It is empty when unset.
 type NamedUser struct {
-	ID      string
-	Name    string
-	Display string
+	ID       string
+	Name     string
+	Display  string
+	RealName string
 }
 
 // UserPage is one page of users.list.
@@ -82,16 +83,71 @@ func (l UserLookup) cached(name string) (string, bool, error) {
 	return id, true, nil
 }
 
+// ResolveNames resolves each name (handle, display name, or real name,
+// without leading @) to a unique user id. Cached hits avoid List calls;
+// uncached names trigger at most one directory scan. Ambiguous or unknown
+// names are omitted from the returned map. If List fails, any cached hits
+// are returned alongside the error.
+func (l UserLookup) ResolveNames(ctx context.Context, names []string) (map[string]string, error) {
+	resolved := make(map[string]string)
+	var missing []string
+	seen := make(map[string]struct{}, len(names))
+	for _, raw := range names {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		if id, ok, err := l.cached(key); err == nil && ok {
+			resolved[key] = id
+			continue
+		}
+		missing = append(missing, key)
+	}
+	if len(missing) == 0 || l.List == nil {
+		return resolved, nil
+	}
+	found, err := l.fetchDirectory(ctx, missing[0])
+	if err != nil {
+		return resolved, err
+	}
+	for _, key := range missing {
+		if hits := found[key]; len(hits) == 1 {
+			resolved[key] = hits[0].id
+		}
+	}
+	return resolved, nil
+}
+
 func (l UserLookup) resolve(ctx context.Context, name string) (string, error) {
+	found, err := l.fetchDirectory(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	hits := found[name]
+	switch len(hits) {
+	case 0:
+		return "", fmt.Errorf("could not resolve @%s (not found)", name)
+	case 1:
+		return hits[0].id, nil
+	default:
+		return "", ambiguousUser(name, hits)
+	}
+}
+
+func (l UserLookup) fetchDirectory(ctx context.Context, errName string) (map[string][]userHit, error) {
 	found := map[string][]userHit{}
 	var cursor string
 	var waited time.Duration
 	for {
 		page, err := l.List.ListUsers(ctx, cursor)
 		if err != nil {
-			waited, err = l.limitWait(ctx, name, err, waited)
+			waited, err = l.limitWait(ctx, errName, err, waited)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			continue
 		}
@@ -107,18 +163,10 @@ func (l UserLookup) resolve(ctx context.Context, name string) (string, error) {
 			continue
 		}
 		if err := l.Store.PutUser(key, hits[0].id, now); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	hits := found[name]
-	switch len(hits) {
-	case 0:
-		return "", fmt.Errorf("could not resolve @%s (not found)", name)
-	case 1:
-		return hits[0].id, nil
-	default:
-		return "", ambiguousUser(name, hits)
-	}
+	return found, nil
 }
 
 func addUserPage(found map[string][]userHit, page UserPage) {
@@ -128,11 +176,17 @@ func addUserPage(found map[string][]userHit, page UserPage) {
 		}
 		label := u.Display
 		if label == "" {
+			label = u.RealName
+		}
+		if label == "" {
 			label = u.Name
 		}
 		addUserHit(found, u.Name, u.ID, label)
 		if u.Display != "" && !strings.EqualFold(u.Display, u.Name) {
 			addUserHit(found, u.Display, u.ID, label)
+		}
+		if u.RealName != "" && !strings.EqualFold(u.RealName, u.Name) && !strings.EqualFold(u.RealName, u.Display) {
+			addUserHit(found, u.RealName, u.ID, label)
 		}
 	}
 }
