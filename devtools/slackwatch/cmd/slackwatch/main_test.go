@@ -27,7 +27,7 @@ func writeConfig(t *testing.T, dir string, tokenMode os.FileMode) string {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(dir, "config.json")
-	body := `{"tokenFile": "` + token + `", "dbPath": "` + filepath.Join(dir, "state", "slackwatch.db") + `"}`
+	body := `{"tokenFile": "` + token + `", "dbPath": "` + filepath.Join(dir, "state", "slackwatch.db") + `", "ownerCheckCommand": ""}`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

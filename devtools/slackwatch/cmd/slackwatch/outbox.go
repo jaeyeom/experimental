@@ -279,10 +279,11 @@ func (t tokenUserList) ListUsers(ctx context.Context, cursor string) (slackwatch
 }
 
 type postFlags struct {
-	to, textFile, canned, owner, purpose string
-	refs                                 stringList
-	supersedes                           int64
-	allowDuplicate, unchecked, asJSON    bool
+	to, textFile, canned, purpose     string
+	owner                             optString
+	refs                              stringList
+	supersedes                        int64
+	allowDuplicate, unchecked, asJSON bool
 }
 
 func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
@@ -291,12 +292,12 @@ func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 	fs.StringVar(&f.to, "to", "", "channel id, #name, @name, user id, or thread permalink (required)")
 	fs.StringVar(&f.textFile, "text-file", "", "file holding the exact text to post (required unless --canned)")
 	fs.StringVar(&f.canned, "canned", "", "id of a pre-approved canned response from config")
-	fs.StringVar(&f.owner, "owner", "", "agent that gets the replies (required)")
+	fs.Var(&f.owner, "owner", "agent that gets the replies (default: caller's single held name)")
 	fs.StringVar(&f.purpose, "purpose", "", "what the post is for (required)")
 	fs.Var(&f.refs, "ref", "reference such as an issue or PR (repeatable)")
 	supersedes := fs.String("supersedes", "", "outbox id this draft replaces")
 	fs.BoolVar(&f.allowDuplicate, "allow-duplicate", false, "submit even when an identical pending, awaiting-handoff, or recently posted draft exists")
-	fs.BoolVar(&f.unchecked, "owner-unchecked", false, "accept an owner that is not a known target or agent")
+	fs.BoolVar(&f.unchecked, "owner-unchecked", false, "accept --owner without checking caller's held names (requires --owner)")
 	fs.BoolVar(&f.asJSON, "json", false, "print the outbox record as JSON")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -307,8 +308,12 @@ func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 		return f, usageErr(stderr, errors.New("post takes no arguments"))
 	case f.canned != "" && f.textFile != "":
 		return f, usageErr(stderr, errors.New("post takes either --text-file or --canned, not both"))
-	case f.to == "", (f.textFile == "" && f.canned == ""), f.owner == "", f.purpose == "":
-		return f, usageErr(stderr, errors.New("post needs --to, --text-file or --canned, --owner, and --purpose"))
+	case f.to == "", (f.textFile == "" && f.canned == ""), f.purpose == "":
+		return f, usageErr(stderr, errors.New("post needs --to, --text-file or --canned, and --purpose"))
+	case f.unchecked && (!f.owner.set || strings.TrimSpace(f.owner.v) == ""):
+		return f, usageErr(stderr, errors.New("--owner is required when --owner-unchecked is set"))
+	case f.owner.set && strings.TrimSpace(f.owner.v) == "":
+		return f, usageErr(stderr, errors.New("--owner must not be empty"))
 	}
 	if *supersedes != "" {
 		f.supersedes, err = outboxID(*supersedes)
@@ -331,8 +336,9 @@ func cmdPost(configPath string, args []string, stdout, stderr io.Writer) int {
 	if err := cfg.CheckPost(); err != nil {
 		return fail(stderr, err)
 	}
-	if err := checkOwner(cfg, f.owner, f.unchecked, stderr); err != nil {
-		return fail(stderr, err)
+	owner, _, code := resolveCallerOwner(cfg, f.owner.v, f.owner.set, f.unchecked, true, stderr)
+	if code != 0 {
+		return code
 	}
 	text, err := loadPostText(cfg, f.to, f.textFile, f.canned)
 	if err != nil {
@@ -343,8 +349,8 @@ func cmdPost(configPath string, args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return err
 		}
-		d.Text, d.CannedID, d.Owner, d.Purpose, d.Refs = text, f.canned, f.owner, f.purpose, f.refs
-		d.Supersedes, d.AllowDuplicate = f.supersedes, f.allowDuplicate
+		d.Text, d.CannedID, d.Owner, d.Purpose, d.Refs = text, f.canned, owner, f.purpose, f.refs
+		d.Supersedes, d.AllowDuplicate, d.OwnerUnchecked = f.supersedes, f.allowDuplicate, f.unchecked
 		r, err := o.Submit(context.Background(), d)
 		if err != nil {
 			return err //nolint:wrapcheck // Already descriptive.
@@ -608,6 +614,9 @@ func printOutbox(stdout io.Writer, r slackwatch.OutboxRecord) {
 	}
 	if r.AllowDuplicate {
 		fmt.Fprintln(stdout, "allow-duplicate: true")
+	}
+	if r.OwnerUnchecked {
+		fmt.Fprintln(stdout, "owner-unchecked: true")
 	}
 	fmt.Fprintln(stdout, "text (post it verbatim):")
 	fmt.Fprint(stdout, r.Text)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -12,6 +13,21 @@ import (
 
 // listAgents returns names from `agentbus list`. Tests replace it.
 var listAgents = slackwatch.AgentbusNames
+
+// resolveCallerOwner checks or defaults --owner for post and add using
+// cfg.OwnerCheckCommand. Refusals return exit code 2 via usageErr; command
+// execution errors return exit code 1 via fail.
+func resolveCallerOwner(cfg slackwatch.Config, owner string, ownerSet, unchecked, required bool, stderr io.Writer) (string, bool, int) {
+	resolved, ok, err := slackwatch.ResolveOwner(context.Background(), cfg, owner, ownerSet, unchecked, required)
+	if err == nil {
+		return resolved, ok, 0
+	}
+	var refusal *slackwatch.OwnerRefusalError
+	if errors.As(err, &refusal) {
+		return "", false, usageErr(stderr, err)
+	}
+	return "", false, fail(stderr, err)
+}
 
 // checkOwner accepts owner when it is a config target or an agentbus
 // name. unchecked skips the check. When agentbus cannot be queried,

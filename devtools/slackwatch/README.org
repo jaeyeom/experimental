@@ -204,6 +204,7 @@ drafts created with ~slackwatch post~.
 | ~livenessTemplate~ | none | Optional template that checks an owner is alive. |
 | ~notifyTimeout~ | ~"30s"~ | Time limit for each notify, check, or liveness command. |
 | ~notifyCheckCommand~ | none | Optional command run after a failed notify attempt. Exit 0 counts as delivered. |
+| ~ownerCheckCommand~ | ~"agentbus whoami"~ | Command run to discover names the caller holds for ~post~ and ~add~. Empty disables the check. |
 | ~notifyRetryAfter~ | ~["2s", "5s"]~ | Wait before each retry. An empty list disables retries. |
 | ~targets~ | none | Map of name to address. |
 | ~fallbackTarget~ | none | Target used when delivery fails. |
@@ -419,7 +420,7 @@ running.
 
 | Command | Does |
 |---------+------|
-| ~add <post> [--owner T] [--purpose S] [--ref R ...] [--until DATE] [--source SRC] [--reopen-on MODE]~ | Watch a post. ~SRC~ is ~outbox~, ~hook~, or ~manual~ (default). ~MODE~ overrides ~reopenOn~ (~any~ or ~addressed~). |
+| ~add <post> [--owner T] [--purpose S] [--ref R ...] [--until DATE] [--source SRC] [--reopen-on MODE] [--owner-unchecked]~ | Watch a post. ~SRC~ is ~outbox~, ~hook~, or ~manual~ (default). ~MODE~ overrides ~reopenOn~ (~any~ or ~addressed~). |
 | ~claim <post> --owner T [--purpose S] [--ref R ...]~ | Take an ~unowned~ or ~orphaned~ watch and open it. |
 | ~done <post> [--reason S] [--mute\vert--no-reopen] [--reopen-on MODE]~ | Close a watch. ~--mute~ (~--no-reopen~) keeps it closed forever. |
 | ~snooze <post> --until DATE~ | Keep a watch open until ~DATE~. |
@@ -438,9 +439,14 @@ RFC 3339, or a duration such as ~72h~.
 - A post in an IM channel (id starting with ~D~) makes a ~dm~ watch.
 - ~since_ts~ is the earliest registered post. Older thread traffic is
   never notified.
-- ~add~ again for a watched post updates only the flags given. A new watch
-  is ~open~ with ~--owner~ and ~unowned~ without it. ~--owner~ on an
-  ~unowned~ watch claims it, as ~claim~ does, and opens it.
+- ~add~ again for a watched post updates only the flags given. ~--owner~
+  must be a name the caller holds via ~ownerCheckCommand~ (default
+  ~agentbus whoami~); omitting ~--owner~ uses the caller's single held
+  name and fails with exit 2 when zero or multiple names are held.
+  ~--owner-unchecked~ skips the check (requires ~--owner~). When
+  ~ownerCheckCommand~ is empty, ~--owner~ is unchecked and omitting it
+  leaves a new watch ~unowned~. ~--owner~ on an ~unowned~ watch claims
+  it, as ~claim~ does, and opens it.
 - After registering, ~add~ catches up on the watch when a token is
   available. Without a token it skips catch-up quietly.
 - ~ls~ counts unacknowledged replies by others, flags a watch that has an
@@ -514,10 +520,10 @@ same lookup.
 - A subscriber that fails the liveness check or the notify command gets
   the same fallback and undelivered handling as a watch owner.
 
-~--owner~ on ~post~ and ~sub~ must be a key in ~targets~ or a name from
+~--owner~ on ~sub~ must be a key in ~targets~ or a name from
 ~agentbus list~. An unknown owner is refused with that list.
 ~--owner-unchecked~ accepts it anyway. If ~agentbus~ cannot be queried,
-the command warns and accepts the owner. ~sub~ checks the owner before
+~sub~ warns and accepts the owner. ~sub~ checks the owner before
 resolving the channel.
 
 ** Inbound and status
@@ -686,8 +692,14 @@ footer normalization, and Slack error strings are in
   after ~slackwatch pin~. ~chat:write~ belongs on that token, not on
   the read-only app.
 
-~--owner~ on ~post~ uses the same check as ~sub~. See
-[[*Channel subscriptions][Channel subscriptions]].
+~--owner~ on ~post~ (and ~add~) is checked against the caller's held
+names from ~ownerCheckCommand~ (default ~agentbus whoami~): passing
+another name fails with exit 2 and lists the caller's held names.
+Omitting ~--owner~ uses the single held name, and fails with exit 2 when
+the caller holds zero or multiple names. ~--owner-unchecked~ requires
+~--owner~, skips the check, and records ~ownerUnchecked~ on the outbox
+record (shown in ~outbox show~ and as ~(unchecked)~ in the decide
+prompt). Setting ~ownerCheckCommand~ to ~""~ disables the check.
 
 Happy path:
 
@@ -704,7 +716,7 @@ does not send a new message.
 
 | Command | Does |
 |---------+------|
-| ~post --to DEST --text-file F --owner T --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 if an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --to DEST --text-file F [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 if an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
 | ~outbox ls [--state S] [--json]~ | List outbox records. |
 | ~outbox show <id> [--json]~ | Show a record, ending with its exact text. |
 | ~outbox posted [--manual] <id> <permalink>~ | Report a handoff post, or with ~--manual~ a post made by hand. |

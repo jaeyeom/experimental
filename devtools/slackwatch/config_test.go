@@ -55,6 +55,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.NotifyCheckCommand != "" {
 		t.Errorf("NotifyCheckCommand = %q", cfg.NotifyCheckCommand)
 	}
+	if cfg.OwnerCheckCommand != DefaultOwnerCheckCommand {
+		t.Errorf("OwnerCheckCommand = %q, want %q", cfg.OwnerCheckCommand, DefaultOwnerCheckCommand)
+	}
 	if len(cfg.NotifyRetryAfter) != 2 || cfg.NotifyRetryAfter[0].Duration != 2*time.Second || cfg.NotifyRetryAfter[1].Duration != 5*time.Second {
 		t.Errorf("NotifyRetryAfter = %+v", cfg.NotifyRetryAfter)
 	}
@@ -88,6 +91,7 @@ func TestLoadConfigOverrides(t *testing.T) {
 		"livenessTemplate": "alive",
 		"notifyTimeout": "10s",
 		"notifyCheckCommand": "agentbus status",
+		"ownerCheckCommand": "custom whoami",
 		"notifyRetryAfter": ["1s", "250ms"],
 		"targets": {"ops": "pane:1"},
 		"fallbackTarget": "ops",
@@ -120,6 +124,17 @@ func TestLoadConfigOverrides(t *testing.T) {
 	}
 	if cfg.NotifyCheckCommand != "agentbus status" {
 		t.Errorf("NotifyCheckCommand = %q", cfg.NotifyCheckCommand)
+	}
+	if cfg.OwnerCheckCommand != "custom whoami" {
+		t.Errorf("OwnerCheckCommand = %q", cfg.OwnerCheckCommand)
+	}
+	disabledPath := writeFile(t, "disabled.json", `{"ownerCheckCommand": ""}`, 0o600)
+	disabledCfg, err := LoadConfig(disabledPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabledCfg.OwnerCheckCommand != "" {
+		t.Errorf("disabled OwnerCheckCommand = %q, want empty", disabledCfg.OwnerCheckCommand)
 	}
 	if len(cfg.NotifyRetryAfter) != 2 || cfg.NotifyRetryAfter[0].Duration != time.Second || cfg.NotifyRetryAfter[1].Duration != 250*time.Millisecond {
 		t.Errorf("NotifyRetryAfter = %+v", cfg.NotifyRetryAfter)

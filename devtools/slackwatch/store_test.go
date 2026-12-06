@@ -130,10 +130,10 @@ VALUES (1, 'C1', '1.0', 'thread', 'manual', 0)`); err != nil {
 }
 
 // TestMigrateFromPreviousHead guards against inserting a migration
-// mid-list: a database at the previous head (version 21, before the
-// outcome columns) must upgrade to the latest version.
+// mid-list: a database at the previous head (version 23, before
+// owner_unchecked) must upgrade to the latest version.
 func TestMigrateFromPreviousHead(t *testing.T) {
-	const prevHead = 21
+	const prevHead = 23
 	path := filepath.Join(t.TempDir(), "slackwatch.db")
 	db, err := sqlitedb.Open(path, "_pragma=foreign_keys(1)")
 	if err != nil {
@@ -147,8 +147,8 @@ func TestMigrateFromPreviousHead(t *testing.T) {
 	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, prevHead)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`SELECT outcome FROM inbound`); err == nil {
-		t.Fatalf("version %d schema already has outcome; a migration was inserted before the previous head", prevHead)
+	if _, err := db.Exec(`SELECT owner_unchecked FROM outbox`); err == nil {
+		t.Fatalf("version %d schema already has owner_unchecked; a migration was inserted before the previous head", prevHead)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ func TestMigrateFromPreviousHead(t *testing.T) {
 	if _, err := s.DB().Exec(`SELECT outcome, outcome_note, outcome_at, notified FROM inbound`); err != nil {
 		t.Errorf("inbound columns after upgrade: %v", err)
 	}
-	if _, err := s.DB().Exec(`SELECT stuck_notified, allow_duplicate FROM outbox`); err != nil {
+	if _, err := s.DB().Exec(`SELECT stuck_notified, allow_duplicate, owner_unchecked FROM outbox`); err != nil {
 		t.Errorf("outbox columns after upgrade: %v", err)
 	}
 	var v int

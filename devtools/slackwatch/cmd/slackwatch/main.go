@@ -90,7 +90,7 @@ func usage(w io.Writer) {
 
 Commands:
   slackwatch serve    run the watcher (Socket Mode, catch-up, sweep)
-  slackwatch add <post> [--owner T] [--purpose S] [--ref R ...] [--until DATE] [--source outbox|hook|manual] [--reopen-on any|addressed]
+  slackwatch add <post> [--owner T] [--purpose S] [--ref R ...] [--until DATE] [--source outbox|hook|manual] [--reopen-on any|addressed] [--owner-unchecked]
                       watch a post; a thread reply is watched on its parent thread
   slackwatch claim <post> --owner T [--purpose S] [--ref R ...]
                       take an unowned or orphaned watch
@@ -112,7 +112,7 @@ Commands:
                       record a triage outcome on an inbound notice (the id is in the notification)
   slackwatch digest --since DUR|DATE [--outcome no-action|handled|escalated] [--json]
                       marked notices in the window, grouped by channel
-  slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --canned ID --owner T --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]
+  slackwatch post --to <channel-id|#name|@name|user-id|thread-permalink> --text-file F | --canned ID [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]
                       submit a draft; it is posted only after the user approves
                       the exact text and destination in decide (needs post.mode).
                       --canned posts a pre-approved text from config without a

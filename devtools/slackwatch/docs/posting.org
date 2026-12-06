@@ -15,7 +15,7 @@ Posting is off until ~post.mode~ is set; without it, ~post~ refuses.
 
 | Command | Does |
 |---------+------|
-| ~post --to DEST (--text-file F \vert --canned ID) --owner T --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 when an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--canned~ posts a pre-approved text from config without a decide item (thread permalink only). ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --to DEST (--text-file F \vert --canned ID) [--owner T] --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 when an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--canned~ posts a pre-approved text from config without a decide item (thread permalink only). ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
 | ~canned ls [--json]~ | List configured canned responses, their scopes, SHA-256 text hashes, and use counts. |
 | ~outbox ls [--state S] [--json]~ | List outbox records. |
 | ~outbox show <id> [--json]~ | Show a record, ending with its exact text. |
@@ -33,12 +33,19 @@ its cached user id. Resolving a name that is not cached needs
 ~users:read~ (an address needs ~users:read.email~). ~missing_scope~
 refuses and asks for the user id. ~im:write~ is not used.
 
-1. *Submit.* ~post~ computes ~(channel, thread_ts, sha256(text))~. Unless
-   ~--allow-duplicate~ is passed (or the draft replaces that record via
-   ~--supersedes~), it refuses with exit 2 and names the existing record
-   (id, state, and permalink when posted) if a record with the same key
-   is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~
-   within ~post.duplicateWindow~ (default 7 days). Cancelled, dropped,
+1. *Submit.* ~post~ checks ~--owner~ against the caller's held names from
+   ~ownerCheckCommand~ (default ~agentbus whoami~). Passing a name the
+   caller does not hold fails with exit 2 and names the held names;
+   omitting ~--owner~ uses the single held name and fails with exit 2 if
+   zero or multiple names are held. ~--owner-unchecked~ requires
+   ~--owner~, skips the check, and records ~owner_unchecked~
+   (~ownerUnchecked~) on the outbox record. ~post~ then computes
+   ~(channel, thread_ts, sha256(text))~. Unless ~--allow-duplicate~ is
+   passed (or the draft replaces that record via ~--supersedes~), it
+   refuses with exit 2 and names the existing record (id, state, and
+   permalink when posted) if a record with the same key is ~pending~,
+   ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within
+   ~post.duplicateWindow~ (default 7 days). Cancelled, dropped,
    rejected, needs-redraft, and failed records do not block. Otherwise
    ~post~ stores the destination, the exact text, its SHA-256, the owner,
    the purpose, and the refs as a ~pending~ record.
@@ -62,7 +69,8 @@ refuses and asks for the user id. ~im:write~ is not used.
      command again without it.
 
    The question shows the destination (and the thread permalink), the
-   text in a quoted block, the owner, the purpose, and the first 8 hex
+   text in a quoted block, the owner (marked ~(unchecked)~ when
+   ~--owner-unchecked~ was used), the purpose, and the first 8 hex
    digits of the hash.
 
    ~HERDR_PANE_ID~ is the [[https://herdr.dev/][herdr]] pane id of this process.

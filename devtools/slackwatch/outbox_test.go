@@ -4067,3 +4067,38 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 	})
 }
+
+func TestSubmitRecordsOwnerUnchecked(t *testing.T) {
+	f := newOutboxFixture(t, PostModeDirect)
+	f.ob.Config.Canned = []CannedResponse{{
+		ID: "howto", Scope: CannedScopeThreadReplyOnly, Text: "Canned reply.",
+	}}
+
+	r1, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", Text: approvedText, Owner: "other-agent", OwnerUnchecked: true, Purpose: "unchecked test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r1.OwnerUnchecked {
+		t.Fatal("r1.OwnerUnchecked = false, want true")
+	}
+	got, err := f.store.GetOutbox(r1.ID)
+	if err != nil || !got.OwnerUnchecked {
+		t.Fatalf("GetOutbox(%d) = %+v, err %v", r1.ID, got, err)
+	}
+	if q := f.dec.questions[r1.DecideID]; !strings.Contains(q, "Requested by: other-agent (unchecked)") {
+		t.Errorf("decide question = %q, want Requested by: other-agent (unchecked)", q)
+	}
+
+	r2, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", ThreadTS: "1700000001.000001", CannedID: "howto",
+		Owner: "other-agent", OwnerUnchecked: true, Purpose: "canned unchecked",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r2.OwnerUnchecked {
+		t.Fatal("r2.OwnerUnchecked = false, want true")
+	}
+}

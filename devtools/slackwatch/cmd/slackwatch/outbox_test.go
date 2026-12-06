@@ -239,12 +239,13 @@ func newPostEnv(t *testing.T, post func(dir string) map[string]any) *postEnv {
 	e.textFile = filepath.Join(dir, "draft.txt")
 	writeFile(t, e.textFile, cmdText)
 	cfg := map[string]any{
-		"dbPath":         filepath.Join(dir, "slackwatch.db"),
-		"tokenFile":      readTokens,
-		"notifyTemplate": `printf '%s %s %s\n' "$SLACKWATCH_EVENT" "$SLACKWATCH_TARGET" "$SLACKWATCH_MESSAGE" >> ` + filepath.Join(dir, "notes"),
-		"fallbackTarget": "fallback",
-		"footerPattern":  "_sent by an agent_",
-		"unownedGrace":   "0s",
+		"dbPath":            filepath.Join(dir, "slackwatch.db"),
+		"tokenFile":         readTokens,
+		"notifyTemplate":    `printf '%s %s %s\n' "$SLACKWATCH_EVENT" "$SLACKWATCH_TARGET" "$SLACKWATCH_MESSAGE" >> ` + filepath.Join(dir, "notes"),
+		"ownerCheckCommand": "",
+		"fallbackTarget":    "fallback",
+		"footerPattern":     "_sent by an agent_",
+		"unownedGrace":      "0s",
 	}
 	if post != nil {
 		cfg["post"] = post(dir)
@@ -329,6 +330,24 @@ func (e *postEnv) putConfig(key string, value any) {
 		e.t.Fatal(err)
 	}
 	cfg[key] = value
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	writeFile(e.t, e.cfg, string(out))
+}
+
+func (e *postEnv) deleteConfigKey(key string) {
+	e.t.Helper()
+	b, err := os.ReadFile(e.cfg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		e.t.Fatal(err)
+	}
+	delete(cfg, key)
 	out, err := json.Marshal(cfg)
 	if err != nil {
 		e.t.Fatal(err)
@@ -890,27 +909,123 @@ func TestPostNameRateLimitPastBoundWritesNoOutbox(t *testing.T) {
 }
 
 func TestPostOwnerChecks(t *testing.T) {
-	useAgents(t, []string{"alpha"}, nil)
-	e := newPostEnv(t, handoffPost)
-	e.putConfig("targets", map[string]string{"zeta": "x"})
-	_, errOut, code := e.run("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "nope", "--purpose", "p")
-	if code == 0 || !strings.Contains(errOut, `unknown owner "nope"`) || !strings.Contains(errOut, "known names: alpha, zeta") {
-		t.Fatalf("post = %d, stderr %q", code, errOut)
-	}
-	if out := strings.TrimSpace(e.ok("outbox", "ls", "--json")); out != "[]" {
-		t.Fatalf("outbox = %q", out)
-	}
-	out := e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "nope", "--owner-unchecked", "--purpose", "p")
-	if !strings.Contains(out, "outbox 1") {
-		t.Fatalf("unchecked post printed %q", out)
-	}
+	t.Run("unheld owner refused with exit 2 and held names", func(t *testing.T) {
+		useFakeWhoami(t, 0, "alpha\nwhen: task 1\nbeta\nwhen: task 2\n", "")
+		e := newPostEnv(t, handoffPost)
+		e.deleteConfigKey("ownerCheckCommand")
 
-	useAgents(t, nil, errors.New("agentbus down"))
-	e = newPostEnv(t, handoffPost)
-	_, errOut, code = e.run("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "nope", "--purpose", "p")
-	if code != 0 || !strings.Contains(errOut, "agentbus") || !strings.Contains(errOut, "accepting --owner nope") {
-		t.Fatalf("agentbus down post = %d, stderr %q", code, errOut)
-	}
+		_, errOut, code := e.run("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "nope", "--purpose", "p")
+		if code != 2 {
+			t.Fatalf("post = %d, want 2; stderr %q", code, errOut)
+		}
+		if !strings.Contains(errOut, `owner "nope" is not held`) || !strings.Contains(errOut, "held names: alpha, beta") {
+			t.Fatalf("stderr = %q", errOut)
+		}
+		if out := strings.TrimSpace(e.ok("outbox", "ls", "--json")); out != "[]" {
+			t.Fatalf("outbox = %q, want empty", out)
+		}
+
+		out := e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "beta", "--purpose", "p")
+		if !strings.Contains(out, "outbox 1") {
+			t.Fatalf("held owner post printed %q", out)
+		}
+		if r := e.record(); r.Owner != "beta" || r.OwnerUnchecked {
+			t.Fatalf("record = %+v, want owner=beta ownerUnchecked=false", r)
+		}
+	})
+
+	t.Run("omitted owner uses single held name", func(t *testing.T) {
+		useFakeWhoami(t, 0, "ops/inbox\nwhen: handling slack\n", "")
+		e := newPostEnv(t, handoffPost)
+		e.deleteConfigKey("ownerCheckCommand")
+
+		out := e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--purpose", "p")
+		if !strings.Contains(out, "outbox 1") {
+			t.Fatalf("post printed %q", out)
+		}
+		r := e.record()
+		if r.Owner != "ops/inbox" || r.OwnerUnchecked {
+			t.Fatalf("record = %+v, want owner=ops/inbox ownerUnchecked=false", r)
+		}
+		if q := e.dec.questions["D-1"]; !strings.Contains(q, "Requested by: ops/inbox\n") {
+			t.Errorf("question = %q", q)
+		}
+	})
+
+	t.Run("omitted owner with zero or multiple held names fails exit 2", func(t *testing.T) {
+		useFakeWhoami(t, 0, "herdr:local/default/w1:p1\n", "")
+		e := newPostEnv(t, handoffPost)
+		e.deleteConfigKey("ownerCheckCommand")
+
+		_, errOut, code := e.run("post", "--to", "C0123", "--text-file", e.textFile, "--purpose", "p")
+		if code != 2 {
+			t.Fatalf("zero names post = %d, want 2; stderr %q", code, errOut)
+		}
+
+		useFakeWhoami(t, 0, "alpha\nwhen: a\nbeta\nwhen: b\n", "")
+		_, errOut, code = e.run("post", "--to", "C0123", "--text-file", e.textFile, "--purpose", "p")
+		if code != 2 || !strings.Contains(errOut, "alpha, beta") {
+			t.Fatalf("multiple names post = %d, stderr %q", code, errOut)
+		}
+	})
+
+	t.Run("owner-unchecked requires owner and records on outbox", func(t *testing.T) {
+		useFakeWhoami(t, 1, "", "agentbus down\n")
+		e := newPostEnv(t, handoffPost)
+		e.deleteConfigKey("ownerCheckCommand")
+
+		_, errOut, code := e.run("post", "--to", "C0123", "--text-file", e.textFile, "--owner-unchecked", "--purpose", "p")
+		if code != 2 {
+			t.Fatalf("owner-unchecked without owner = %d, want 2; stderr %q", code, errOut)
+		}
+
+		out := e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "nope", "--owner-unchecked", "--purpose", "p")
+		if !strings.Contains(out, "outbox 1") {
+			t.Fatalf("unchecked post printed %q", out)
+		}
+		r := e.record()
+		if r.Owner != "nope" || !r.OwnerUnchecked {
+			t.Fatalf("record = %+v, want owner=nope ownerUnchecked=true", r)
+		}
+		showOut := e.ok("outbox", "show", "1")
+		if !strings.Contains(showOut, "owner-unchecked: true\n") {
+			t.Errorf("outbox show missing owner-unchecked:\n%s", showOut)
+		}
+		showJSON := e.ok("outbox", "show", "1", "--json")
+		if !strings.Contains(showJSON, `"ownerUnchecked": true`) {
+			t.Errorf("outbox show --json missing ownerUnchecked:\n%s", showJSON)
+		}
+		if q := e.dec.questions["D-1"]; !strings.Contains(q, "Requested by: nope (unchecked)") {
+			t.Errorf("decide question = %q, want Requested by: nope (unchecked)", q)
+		}
+	})
+
+	t.Run("agentbus failure refuses post without owner-unchecked", func(t *testing.T) {
+		useFakeWhoami(t, 1, "", "agentbus: outside herdr\n")
+		e := newPostEnv(t, handoffPost)
+		e.deleteConfigKey("ownerCheckCommand")
+
+		_, errOut, code := e.run("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "nope", "--purpose", "p")
+		if code == 0 {
+			t.Fatalf("post succeeded when agentbus failed; stderr %q", errOut)
+		}
+		if out := strings.TrimSpace(e.ok("outbox", "ls", "--json")); out != "[]" {
+			t.Fatalf("outbox = %q, want empty", out)
+		}
+	})
+
+	t.Run("configured ownerCheckCommand with JSON output", func(t *testing.T) {
+		e := newPostEnv(t, handoffPost)
+		e.putConfig("ownerCheckCommand", `printf '["custom-agent"]\n'`)
+
+		out := e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--purpose", "p")
+		if !strings.Contains(out, "outbox 1") {
+			t.Fatalf("post printed %q", out)
+		}
+		if r := e.record(); r.Owner != "custom-agent" {
+			t.Fatalf("Owner = %q, want custom-agent", r.Owner)
+		}
+	})
 }
 
 func TestSubOwnerChecks(t *testing.T) {

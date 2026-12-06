@@ -43,7 +43,7 @@ func noTokenConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.json")
-	body := `{"dbPath": "` + filepath.Join(dir, "slackwatch.db") + `"}`
+	body := `{"dbPath": "` + filepath.Join(dir, "slackwatch.db") + `", "ownerCheckCommand": ""}`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -338,4 +338,129 @@ func TestReopenOnAndMuteCLI(t *testing.T) {
 	if !strings.Contains(showOut, "reopen: addressed\n") || !strings.Contains(showOut, "muted: yes\n") {
 		t.Errorf("show output missing reopen/muted:\n%s", showOut)
 	}
+}
+
+func useFakeWhoami(t *testing.T, exitCode int, stdout, stderr string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "agentbus")
+	body := "#!/bin/sh\nif [ \"$1\" = \"whoami\" ]; then\n  cat <<'EOF_OUT'\n" + stdout + "EOF_OUT\n  cat <<'EOF_ERR' >&2\n" + stderr + "EOF_ERR\n  exit " + itoa(exitCode) + "\nfi\nexit 2\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil { //nolint:gosec // G306: fake binary must be executable.
+		t.Fatal(err)
+	}
+	cur := os.Getenv("PATH")
+	if cur == "" {
+		cur = "/bin:/usr/bin"
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+cur)
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}
+
+func TestAddOwnerChecks(t *testing.T) {
+	defaultCfg := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		cfg := filepath.Join(dir, "config.json")
+		body := `{"dbPath": "` + filepath.Join(dir, "slackwatch.db") + `"}`
+		if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+
+	t.Run("held owner accepted and unheld refused with exit 2", func(t *testing.T) {
+		useFakeWhoami(t, 0, "alpha\nwhen: task\n", "")
+		cfg := defaultCfg(t)
+
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--config", cfg, "add", topLink, "--owner", "nope"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("add unheld owner code = %d, want 2; stderr = %q", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "held names: alpha") {
+			t.Errorf("stderr = %q, want held names: alpha", stderr.String())
+		}
+		if rows := lsJSON(t, cfg); len(rows) != 0 {
+			t.Fatalf("refused add wrote watch: %+v", rows)
+		}
+
+		sw(t, cfg, "add", topLink, "--owner", "alpha", "--purpose", "mine")
+		if rows := lsJSON(t, cfg); len(rows) != 1 || rows[0].Owner != "alpha" || rows[0].State != slackwatch.StateOpen {
+			t.Fatalf("ls = %+v", rows)
+		}
+	})
+
+	t.Run("omitted owner defaults to single held name", func(t *testing.T) {
+		useFakeWhoami(t, 0, "ops/inbox\nwhen: triaging\n", "")
+		cfg := defaultCfg(t)
+		sw(t, cfg, "add", topLink, "--purpose", "auto")
+		rows := lsJSON(t, cfg)
+		if len(rows) != 1 || rows[0].Owner != "ops/inbox" || rows[0].State != slackwatch.StateOpen {
+			t.Fatalf("ls = %+v, want owner ops/inbox", rows)
+		}
+	})
+
+	t.Run("omitted owner with zero or multiple held names fails exit 2", func(t *testing.T) {
+		useFakeWhoami(t, 0, "herdr:local/default/w1:p1\n", "")
+		cfg := defaultCfg(t)
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--config", cfg, "add", topLink}, &stdout, &stderr); code != 2 {
+			t.Fatalf("zero names code = %d, want 2; stderr = %q", code, stderr.String())
+		}
+
+		useFakeWhoami(t, 0, "alpha\nwhen: a\nbeta\nwhen: b\n", "")
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"--config", cfg, "add", topLink}, &stdout, &stderr); code != 2 {
+			t.Fatalf("multiple names code = %d, want 2; stderr = %q", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "alpha, beta") {
+			t.Errorf("stderr = %q, want alpha, beta", stderr.String())
+		}
+	})
+
+	t.Run("owner-unchecked requires owner and skips check", func(t *testing.T) {
+		useFakeWhoami(t, 1, "", "agentbus down\n")
+		cfg := defaultCfg(t)
+
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--config", cfg, "add", topLink, "--owner-unchecked"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("owner-unchecked without owner code = %d, want 2; stderr = %q", code, stderr.String())
+		}
+
+		sw(t, cfg, "add", topLink, "--owner", "override-agent", "--owner-unchecked")
+		rows := lsJSON(t, cfg)
+		if len(rows) != 1 || rows[0].Owner != "override-agent" {
+			t.Fatalf("ls = %+v", rows)
+		}
+	})
+
+	t.Run("failing ownerCheckCommand refuses", func(t *testing.T) {
+		useFakeWhoami(t, 1, "", "agentbus: outside herdr\n")
+		cfg := defaultCfg(t)
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--config", cfg, "add", topLink, "--owner", "alpha"}, &stdout, &stderr); code == 0 {
+			t.Fatal("add succeeded when agentbus whoami failed")
+		}
+	})
 }

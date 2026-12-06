@@ -297,6 +297,10 @@ ALTER TABLE inbound ADD COLUMN outcome_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE outbox ADD COLUMN allow_duplicate INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX outbox_dedupe ON outbox (channel, thread_ts, text_hash);
 `,
+	// owner_unchecked records --owner-unchecked on a submitted draft.
+	`
+ALTER TABLE outbox ADD COLUMN owner_unchecked INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // Store is the slackwatch SQLite database. The server and the CLI each

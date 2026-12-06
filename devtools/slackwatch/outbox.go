@@ -124,6 +124,7 @@ type OutboxRecord struct {
 	WatchID        int64    `json:"watchId,omitempty"`
 	Manual         bool     `json:"manual"`
 	AllowDuplicate bool     `json:"allowDuplicate,omitempty"`
+	OwnerUnchecked bool     `json:"ownerUnchecked,omitempty"`
 	// Supersedes is the outbox id this draft replaces. 0 means none.
 	Supersedes int64 `json:"supersedes,omitempty"`
 	// SupersededBy is the outbox id that replaced this one. It is not
@@ -602,6 +603,9 @@ type Draft struct {
 	// repost when an identical pending, awaiting-handoff, or recently posted
 	// record already exists.
 	AllowDuplicate bool
+	// OwnerUnchecked records that --owner-unchecked skipped owner
+	// verification when the draft was submitted.
+	OwnerUnchecked bool
 }
 
 // DuplicatePostError refuses a draft because an existing outbox record
@@ -708,9 +712,9 @@ func (o *Outbox) Submit(ctx context.Context, d Draft) (OutboxRecord, error) {
 		return OutboxRecord{}, err
 	}
 	res, err := o.Store.db.Exec(`INSERT INTO outbox
-(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, allow_duplicate, schema_version, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Channel, d.RequestedTo, d.ThreadTS, d.DestName, d.ParentLink, d.Text, hash, d.Owner, d.Purpose,
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, owner_unchecked, purpose, refs, allow_duplicate, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Channel, d.RequestedTo, d.ThreadTS, d.DestName, d.ParentLink, d.Text, hash, d.Owner, d.OwnerUnchecked, d.Purpose,
 		strings.Join(d.Refs, refsSep), d.AllowDuplicate, OutboxSchemaVersion, now.Unix(), now.Unix())
 	if err != nil {
 		return OutboxRecord{}, fmt.Errorf("add outbox record: %w", err)
@@ -768,9 +772,9 @@ func (o *Outbox) submitCanned(ctx context.Context, cfg Config, d Draft) (OutboxR
 		return OutboxRecord{}, err
 	}
 	res, err := o.Store.db.Exec(`INSERT INTO outbox
-(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, state, canned_id, allow_duplicate, schema_version, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Channel, d.RequestedTo, d.ThreadTS, d.DestName, d.ParentLink, d.Text, hash, d.Owner, d.Purpose,
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, owner_unchecked, purpose, refs, state, canned_id, allow_duplicate, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Channel, d.RequestedTo, d.ThreadTS, d.DestName, d.ParentLink, d.Text, hash, d.Owner, d.OwnerUnchecked, d.Purpose,
 		strings.Join(d.Refs, refsSep), state, canned.ID, d.AllowDuplicate, OutboxSchemaVersion, now.Unix(), now.Unix())
 	if err != nil {
 		return OutboxRecord{}, fmt.Errorf("add outbox record: %w", err)
@@ -1070,8 +1074,12 @@ func question(id int64, d Draft, hash string) string {
 		}
 		bullets = append(bullets, line)
 	}
+	ownerText := d.Owner
+	if d.OwnerUnchecked {
+		ownerText += " (unchecked)"
+	}
 	bullets = append(bullets,
-		shapeBullet("Requested by", d.Owner),
+		shapeBullet("Requested by", ownerText),
 		shapeBullet("Purpose", d.Purpose),
 	)
 	if len(d.Refs) > 0 {
@@ -1092,7 +1100,7 @@ func question(id int64, d Draft, hash string) string {
 func draftFrom(r OutboxRecord) Draft {
 	return Draft{
 		Channel: r.Channel, ThreadTS: r.ThreadTS, DestName: r.DestName, ParentLink: r.ParentLink,
-		Text: r.Text, Owner: r.Owner, Purpose: r.Purpose, Refs: r.Refs,
+		Text: r.Text, Owner: r.Owner, OwnerUnchecked: r.OwnerUnchecked, Purpose: r.Purpose, Refs: r.Refs,
 	}
 }
 
@@ -2821,7 +2829,7 @@ WHERE id = ? AND state IN (?, ?, ?, ?)`, args...)
 	return n == 1, nil
 }
 
-const outboxCols = `id, channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs,
+const outboxCols = `id, channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, owner_unchecked, purpose, refs,
 state, reason, decide_id, canned_id, decide_closed, answer, post_ts, permalink, posted_text, watch_id, manual, allow_duplicate, supersedes, schema_version, created_at, updated_at`
 
 type scanner interface {
@@ -2834,7 +2842,7 @@ func scanOutbox(sc scanner) (OutboxRecord, error) {
 	var watchID sql.NullInt64
 	var created, updated int64
 	if err := sc.Scan(&r.ID, &r.Channel, &r.RequestedTo, &r.ThreadTS, &r.DestName, &r.ParentLink, &r.Text, &r.TextHash,
-		&r.Owner, &r.Purpose, &refs, &r.State, &r.Reason, &r.DecideID, &r.CannedID, &r.DecideClosed, &r.Answer,
+		&r.Owner, &r.OwnerUnchecked, &r.Purpose, &refs, &r.State, &r.Reason, &r.DecideID, &r.CannedID, &r.DecideClosed, &r.Answer,
 		&r.PostTS, &r.Permalink, &r.PostedText, &watchID, &r.Manual, &r.AllowDuplicate, &r.Supersedes, &r.SchemaVersion, &created, &updated); err != nil {
 		return OutboxRecord{}, err //nolint:wrapcheck // Wrapped by callers.
 	}

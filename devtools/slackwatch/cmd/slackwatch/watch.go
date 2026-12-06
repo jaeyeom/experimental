@@ -156,43 +156,74 @@ func usageErr(stderr io.Writer, err error) int {
 	return 2
 }
 
-func cmdAdd(configPath string, args []string, stdout, stderr io.Writer) int {
+func parseAddFlags(args []string, now time.Time, stderr io.Writer) (slackwatch.PostRef, slackwatch.WatchUpdate, optString, bool, int) {
 	fs := newFlagSet("add", stderr)
 	var wf watchFlags
 	wf.register(fs)
+	unchecked := fs.Bool("owner-unchecked", false, "accept --owner without checking caller's held names (requires --owner)")
 	until := fs.String("until", "", "keep the watch open until this date")
 	var source, reopenOn optString
 	fs.Var(&source, "source", "outbox, hook, or manual (default manual)")
 	fs.Var(&reopenOn, "reopen-on", "reopen filter for this watch: any or addressed")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
-		return 2
+		return slackwatch.PostRef{}, slackwatch.WatchUpdate{}, optString{}, false, 2
 	}
 	p, err := slackwatch.ParsePost(pos)
 	if err != nil {
-		return usageErr(stderr, err)
+		return slackwatch.PostRef{}, slackwatch.WatchUpdate{}, optString{}, false, usageErr(stderr, err)
 	}
 	if p.WatchID != 0 {
-		return usageErr(stderr, errors.New("add needs a permalink or channel and ts, not a watch id"))
+		return slackwatch.PostRef{}, slackwatch.WatchUpdate{}, optString{}, false, usageErr(stderr, errors.New("add needs a permalink or channel and ts, not a watch id"))
 	}
+	if *unchecked && (!wf.owner.set || strings.TrimSpace(wf.owner.v) == "") {
+		return slackwatch.PostRef{}, slackwatch.WatchUpdate{}, optString{}, false, usageErr(stderr, errors.New("--owner is required when --owner-unchecked is set"))
+	}
+	if wf.owner.set && strings.TrimSpace(wf.owner.v) == "" {
+		return slackwatch.PostRef{}, slackwatch.WatchUpdate{}, optString{}, false, usageErr(stderr, errors.New("--owner must not be empty"))
+	}
+	u, code := buildAddUpdate(wf, source, reopenOn, *until, now, stderr)
+	return p, u, wf.owner, *unchecked, code
+}
+
+func buildAddUpdate(wf watchFlags, source, reopenOn optString, until string, now time.Time, stderr io.Writer) (slackwatch.WatchUpdate, int) {
 	u := wf.update()
 	if source.set && !slices.Contains(sources, source.v) {
-		return usageErr(stderr, fmt.Errorf("--source must be one of %s", strings.Join(sources, ", ")))
+		return u, usageErr(stderr, fmt.Errorf("--source must be one of %s", strings.Join(sources, ", ")))
 	}
 	u.Source = source.ptr()
 	if reopenOn.set && !slackwatch.ValidReopenOn(reopenOn.v) {
-		return usageErr(stderr, fmt.Errorf("--reopen-on must be %s or %s", slackwatch.ReopenOnAny, slackwatch.ReopenOnAddressed))
+		return u, usageErr(stderr, fmt.Errorf("--reopen-on must be %s or %s", slackwatch.ReopenOnAny, slackwatch.ReopenOnAddressed))
 	}
 	u.ReopenOn = reopenOn.ptr()
-	now := time.Now()
-	if *until != "" {
-		t, err := parseUntil(*until, now)
+	if until != "" {
+		t, err := parseUntil(until, now)
 		if err != nil {
-			return usageErr(stderr, err)
+			return u, usageErr(stderr, err)
 		}
 		u.Until = &t
 	}
-	cfg, store, err := openStore(configPath)
+	return u, 0
+}
+
+func cmdAdd(configPath string, args []string, stdout, stderr io.Writer) int {
+	now := time.Now()
+	p, u, ownerFlag, unchecked, code := parseAddFlags(args, now, stderr)
+	if code != 0 {
+		return code
+	}
+	cfg, err := slackwatch.LoadConfig(configPath)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	owner, hasOwner, code := resolveCallerOwner(cfg, ownerFlag.v, ownerFlag.set, unchecked, false, stderr)
+	if code != 0 {
+		return code
+	}
+	if hasOwner {
+		u.Owner = &owner
+	}
+	store, err := slackwatch.OpenStore(cfg.DBPath)
 	if err != nil {
 		return fail(stderr, err)
 	}

@@ -33,6 +33,8 @@ const (
 	// the first and second notify retries.
 	DefaultNotifyRetry1 = 2 * time.Second
 	DefaultNotifyRetry2 = 5 * time.Second
+	// DefaultOwnerCheckCommand is ownerCheckCommand when it is unset.
+	DefaultOwnerCheckCommand = "agentbus whoami"
 
 	// ReopenOnAny and ReopenOnAddressed control which replies reopen a
 	// closed thread watch within reopenWindow.
@@ -54,6 +56,10 @@ type Config struct {
 	// NotifyCheckCommand runs after a failed notify attempt. Exit 0 means
 	// the note was stored or delivered. Empty skips the check.
 	NotifyCheckCommand string `json:"notifyCheckCommand"`
+	// OwnerCheckCommand runs to discover the names the caller holds for
+	// slackwatch post and slackwatch add. Defaults to "agentbus whoami";
+	// empty disables the check.
+	OwnerCheckCommand string `json:"ownerCheckCommand"`
 	// NotifyRetryAfter is the wait before each retry. Nil means 2s then
 	// 5s. An empty slice disables retries.
 	NotifyRetryAfter []Duration        `json:"notifyRetryAfter"`
@@ -530,6 +536,7 @@ func defaultConfig() Config {
 		DBPath:            DefaultDBPath(),
 		ChannelCacheTTL:   Duration{DefaultChannelCacheTTL},
 		ChannelLookupWait: Duration{DefaultChannelLookupWait},
+		OwnerCheckCommand: DefaultOwnerCheckCommand,
 	}
 }
 
