@@ -1397,12 +1397,13 @@ func TestRecheck(t *testing.T) {
 		if _, err := f.ob.Recheck(context.Background(), pending.ID); err == nil || !strings.Contains(err.Error(), "not mismatch") {
 			t.Fatalf("pending recheck = %v", err)
 		}
-		f.reader.msg = Message{User: expectUser, Text: approvedText}
-		posted, err := f.ob.Posted(context.Background(), approveHandoff(t, f).ID, postedLink)
+		f2 := newOutboxFixture(t, PostModeHandoff)
+		f2.reader.msg = Message{User: expectUser, Text: approvedText}
+		posted, err := f2.ob.Posted(context.Background(), approveHandoff(t, f2).ID, postedLink)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.ob.Recheck(context.Background(), posted.ID); err == nil || !strings.Contains(err.Error(), "not mismatch") {
+		if _, err := f2.ob.Recheck(context.Background(), posted.ID); err == nil || !strings.Contains(err.Error(), "not mismatch") {
 			t.Fatalf("posted recheck = %v", err)
 		}
 	})
@@ -1861,8 +1862,14 @@ func TestDirectWrongUserDisables(t *testing.T) {
 
 func TestDirectAuthTestOncePerToken(t *testing.T) {
 	f := newOutboxFixture(t, PostModeDirect)
-	for range 3 {
-		r := f.submit(t)
+	for i := range 3 {
+		r, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", DestName: "#general", Text: fmt.Sprintf("%s #%d", approvedText, i),
+			Owner: "agent-1", Purpose: "announce deploy",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		f.dec.answer(r.DecideID, uiPost)
 		f.poll(t)
 	}
@@ -2007,7 +2014,12 @@ func TestCheckPost(t *testing.T) {
 func TestOutboxCounts(t *testing.T) {
 	f := newOutboxFixture(t, PostModeHandoff)
 	approveHandoff(t, f)
-	f.submit(t)
+	if _, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", DestName: "#general", Text: "pending draft",
+		Owner: "agent-1", Purpose: "announce deploy",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	c, err := f.store.OutboxCounts()
 	if err != nil {
 		t.Fatal(err)
@@ -3538,7 +3550,13 @@ func TestOutboxUsesSharedPkgOutboxFakeExecutorAndTransport(t *testing.T) {
 	}
 
 	// 2. Redraft notice flows through shared Transport boundary.
-	r2 := f.submit(t)
+	r2, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", DestName: "#general", Text: "second draft for redraft",
+		Owner: "agent-1", Purpose: "announce deploy", Refs: []string{"#12"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.dec.answer(r2.DecideID, DecideAnswer{Value: "make it shorter", AnsweredBy: "human", Via: "ui"})
 	f.poll(t)
 	if len(notices) != 1 || notices[0].State != EventOutboxRedraft || notices[0].Owner != "agent-1" {
@@ -3683,4 +3701,369 @@ func TestAutoRetryCancelledByNewerSameText(t *testing.T) {
 	if want := fmt.Sprintf("outbox %d (pending)", neu.ID); !strings.Contains(got.Reason, "not retried") || !strings.Contains(got.Reason, want) {
 		t.Errorf("reason = %q", got.Reason)
 	}
+}
+
+func TestSubmitRefusesPendingDuplicate(t *testing.T) {
+	f := newOutboxFixture(t, PostModeHandoff)
+	first := f.submit(t)
+
+	_, err := f.ob.Submit(context.Background(), Draft{
+		Channel: "C1", DestName: "#general", Text: approvedText,
+		Owner: "agent-2", Purpose: "second attempt",
+	})
+	var dup *DuplicatePostError
+	if !errors.As(err, &dup) {
+		t.Fatalf("err = %v, want *DuplicatePostError", err)
+	}
+	if dup.Existing.ID != first.ID || dup.Existing.State != OutboxPending {
+		t.Errorf("dup.Existing = %+v, want id=%d state=%s", dup.Existing, first.ID, OutboxPending)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("outbox %d (%s)", first.ID, OutboxPending)) {
+		t.Errorf("err = %q, want outbox id and state", err.Error())
+	}
+	if len(f.dec.items) != 1 {
+		t.Errorf("decide items = %d, want 1", len(f.dec.items))
+	}
+	recs, err := f.store.ListOutbox("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 {
+		t.Errorf("outbox records = %d, want 1", len(recs))
+	}
+
+	// Different thread, different channel, or different text are allowed.
+	for _, d := range []Draft{
+		{Channel: "C1", ThreadTS: "1700000000.000100", Text: approvedText, Owner: "agent-1", Purpose: "thread"},
+		{Channel: "C2", Text: approvedText, Owner: "agent-1", Purpose: "other channel"},
+		{Channel: "C1", Text: approvedText + " (updated)", Owner: "agent-1", Purpose: "new text"},
+	} {
+		if _, err := f.ob.Submit(context.Background(), d); err != nil {
+			t.Errorf("distinct draft %+v refused: %v", d, err)
+		}
+	}
+}
+
+func TestSubmitRefusesActiveStates(t *testing.T) {
+	for _, state := range []string{OutboxAwaitingHandoff, OutboxApproved, OutboxPosting} {
+		t.Run(state, func(t *testing.T) {
+			f := newOutboxFixture(t, PostModeDirect)
+			first := f.submit(t)
+			moved, err := f.store.moveOutbox(first.ID, []string{OutboxPending}, outboxUpdate{state: state}, testNow())
+			if err != nil || !moved {
+				t.Fatalf("move to %s = %v, %v", state, moved, err)
+			}
+			_, err = f.ob.Submit(context.Background(), Draft{
+				Channel: "C1", DestName: "#general", Text: approvedText,
+				Owner: "agent-1", Purpose: "duplicate",
+			})
+			var dup *DuplicatePostError
+			if !errors.As(err, &dup) || dup.Existing.ID != first.ID || dup.Existing.State != state {
+				t.Fatalf("err = %v, want *DuplicatePostError for id=%d state=%s", err, first.ID, state)
+			}
+			if !strings.Contains(err.Error(), state) {
+				t.Errorf("err = %q, want state %s", err.Error(), state)
+			}
+		})
+	}
+}
+
+func TestSubmitPostedWindowAndNonBlockingStates(t *testing.T) {
+	t.Run("posted inside and outside default 7d window", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		now := testNow()
+		f.ob.Now = func() time.Time { return now }
+
+		first := f.submit(t)
+		f.dec.answer(first.DecideID, uiPost)
+		f.poll(t)
+		posted := f.get(t, first.ID)
+		if posted.State != OutboxPosted || posted.Permalink == "" {
+			t.Fatalf("first = %+v, want posted with permalink", posted)
+		}
+
+		// Inside 7 days: refused, naming id, state, and permalink.
+		now = now.Add(DefaultPostDuplicateWindow - time.Minute)
+		_, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", DestName: "#general", Text: approvedText,
+			Owner: "agent-1", Purpose: "too soon",
+		})
+		var dup *DuplicatePostError
+		if !errors.As(err, &dup) {
+			t.Fatalf("inside window err = %v, want *DuplicatePostError", err)
+		}
+		for _, want := range []string{fmt.Sprintf("outbox %d", posted.ID), OutboxPosted, posted.Permalink} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %q, want %q", err.Error(), want)
+			}
+		}
+
+		// Outside 7 days: allowed.
+		now = testNow().Add(DefaultPostDuplicateWindow + time.Second)
+		second, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", DestName: "#general", Text: approvedText,
+			Owner: "agent-1", Purpose: "after window",
+		})
+		if err != nil {
+			t.Fatalf("outside window err = %v", err)
+		}
+		if second.ID == posted.ID {
+			t.Fatalf("unexpected id %d", second.ID)
+		}
+	})
+
+	t.Run("custom and zero duplicateWindow", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		now := testNow()
+		f.ob.Now = func() time.Time { return now }
+		f.ob.Config.Post.DuplicateWindow = &Duration{time.Hour}
+
+		first := f.submit(t)
+		f.dec.answer(first.DecideID, uiPost)
+		f.poll(t)
+
+		now = now.Add(30 * time.Minute)
+		if _, err := f.ob.Submit(context.Background(), Draft{Channel: "C1", Text: approvedText, Owner: "a", Purpose: "p"}); err == nil {
+			t.Fatal("expected duplicate refusal inside custom 1h window")
+		}
+		now = now.Add(31 * time.Minute)
+		r2, err := f.ob.Submit(context.Background(), Draft{Channel: "C1", Text: approvedText, Owner: "a", Purpose: "p"})
+		if err != nil {
+			t.Fatalf("outside custom 1h window: %v", err)
+		}
+		// Zero duplicateWindow disables posted blocking but still blocks pending.
+		f.ob.Config.Post.DuplicateWindow = &Duration{0}
+		if _, err := f.ob.Submit(context.Background(), Draft{Channel: "C1", Text: approvedText, Owner: "a", Purpose: "p"}); err == nil {
+			t.Fatalf("pending r2 (%d) should still block even with duplicateWindow=0", r2.ID)
+		}
+		if _, err := f.ob.Cancel(context.Background(), r2.ID, "drop"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ob.Submit(context.Background(), Draft{Channel: "C1", Text: approvedText, Owner: "a", Purpose: "p"}); err != nil {
+			t.Fatalf("duplicateWindow=0 should allow posted resubmission: %v", err)
+		}
+	})
+
+	for _, state := range []string{OutboxCancelled, OutboxDropped, OutboxRejected, OutboxNeedsRedraft, OutboxFailed} {
+		t.Run("non-blocking "+state, func(t *testing.T) {
+			f := newOutboxFixture(t, PostModeHandoff)
+			finishAs(t, f, state, "done without post")
+			if _, err := f.ob.Submit(context.Background(), Draft{
+				Channel: "C1", DestName: "#general", Text: approvedText,
+				Owner: "agent-1", Purpose: "resubmit",
+			}); err != nil {
+				t.Fatalf("resubmit after %s: %v", state, err)
+			}
+		})
+	}
+}
+
+func TestAllowDuplicateAndPrePostDuplicateCheck(t *testing.T) {
+	t.Run("allowDuplicate overrides submit and pre-post checks", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		r1 := f.submit(t)
+
+		// Submit intentional duplicate while r1 is still pending.
+		r2, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", DestName: "#general", Text: approvedText,
+			Owner: "agent-1", Purpose: "intentional repost", AllowDuplicate: true,
+		})
+		if err != nil {
+			t.Fatalf("Submit with AllowDuplicate: %v", err)
+		}
+		if !r2.AllowDuplicate {
+			t.Fatal("r2.AllowDuplicate = false, want true")
+		}
+		// Approving r1 first must still post (newer AllowDuplicate draft does not block r1).
+		f.dec.answer(r1.DecideID, uiPost)
+		f.poll(t)
+		if got := f.get(t, r1.ID); got.State != OutboxPosted {
+			t.Fatalf("r1 state = %s, want posted", got.State)
+		}
+		// Approving r2 after r1 is posted must also post because r2 has AllowDuplicate.
+		f.dec.answer(r2.DecideID, uiPost)
+		f.poll(t)
+		if got := f.get(t, r2.ID); got.State != OutboxPosted {
+			t.Fatalf("r2 state = %s, want posted", got.State)
+		}
+		if len(f.writer.posts) != 2 {
+			t.Fatalf("posts = %d, want 2", len(f.writer.posts))
+		}
+	})
+
+	t.Run("pre-post check catches bypassed approved record when posted exists", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		r1 := f.submit(t)
+		f.dec.answer(r1.DecideID, uiPost)
+		f.poll(t)
+		if len(f.writer.posts) != 1 {
+			t.Fatalf("posts = %d, want 1", len(f.writer.posts))
+		}
+
+		// Insert a second record directly as approved, skipping Submit.
+		now := testNow().Unix()
+		res, err := f.store.DB().Exec(`INSERT INTO outbox
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, state, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			"C1", "C1", "", "#general", "", approvedText, TextHash(approvedText), "agent-2", "bypassed", "", OutboxApproved, OutboxSchemaVersion, now, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id2, err := res.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.poll(t)
+		got2 := f.get(t, id2)
+		if got2.State != OutboxRejected || !strings.Contains(got2.Reason, fmt.Sprintf("outbox %d", r1.ID)) {
+			t.Fatalf("bypassed record = %+v, want rejected naming r1", got2)
+		}
+		if len(f.writer.posts) != 1 {
+			t.Fatalf("posts = %d, want 1 (no double post)", len(f.writer.posts))
+		}
+	})
+
+	t.Run("pre-post check catches concurrent pending records in direct mode", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		r1 := f.submit(t)
+
+		// Insert a second pending record directly, skipping Submit, and file its decide item.
+		decideID2, err := f.dec.Ask(context.Background(), DefaultDecideOwner, "dup", approvedText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := testNow().Unix()
+		res, err := f.store.DB().Exec(`INSERT INTO outbox
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, state, decide_id, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			"C1", "C1", "", "#general", "", approvedText, TextHash(approvedText), "agent-2", "bypassed", "", OutboxPending, decideID2, OutboxSchemaVersion, now, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id2, err := res.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Both approved before poll: r1 posts, r2 is rejected at promoteApproved/postDirect.
+		f.dec.answer(r1.DecideID, uiPost)
+		f.dec.answer(decideID2, uiPost)
+		f.poll(t)
+		if got1 := f.get(t, r1.ID); got1.State != OutboxPosted {
+			t.Fatalf("r1 = %+v, want posted", got1)
+		}
+		if got2 := f.get(t, id2); got2.State != OutboxRejected {
+			t.Fatalf("r2 = %+v, want rejected", got2)
+		}
+		if len(f.writer.posts) != 1 {
+			t.Fatalf("posts = %d, want 1", len(f.writer.posts))
+		}
+	})
+
+	t.Run("pre-post check catches bypassed pending record in handoff mode", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeHandoff)
+		r1 := approveHandoff(t, f)
+		f.rec.notes = nil
+
+		decideID2, err := f.dec.Ask(context.Background(), DefaultDecideOwner, "dup", approvedText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := testNow().Unix()
+		res, err := f.store.DB().Exec(`INSERT INTO outbox
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, state, decide_id, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			"C1", "C1", "", "#general", "", approvedText, TextHash(approvedText), "agent-2", "bypassed", "", OutboxPending, decideID2, OutboxSchemaVersion, now, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id2, err := res.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		f.dec.answer(decideID2, uiPost)
+		f.poll(t)
+		got2 := f.get(t, id2)
+		if got2.State != OutboxRejected || !strings.Contains(got2.Reason, fmt.Sprintf("outbox %d (%s)", r1.ID, OutboxAwaitingHandoff)) {
+			t.Fatalf("r2 = %+v, want rejected naming awaiting-handoff r1", got2)
+		}
+		for _, ev := range f.events() {
+			if strings.HasPrefix(ev, EventOutboxReady) {
+				t.Errorf("unexpected ready event for duplicate: %v", f.events())
+			}
+		}
+	})
+
+	t.Run("supersedes same text on pending draft is allowed", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeHandoff)
+		r1 := f.submit(t)
+		r2, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", DestName: "#general", Text: approvedText,
+			Owner: "agent-1", Purpose: "updated purpose", Supersedes: r1.ID,
+		})
+		if err != nil {
+			t.Fatalf("supersedes with same text refused: %v", err)
+		}
+		if got1 := f.get(t, r1.ID); got1.State != OutboxCancelled {
+			t.Errorf("r1 state = %s, want cancelled", got1.State)
+		}
+		if r2.State != OutboxPending {
+			t.Errorf("r2 state = %s, want pending", r2.State)
+		}
+	})
+
+	t.Run("dm user id duplicate blocked even after channel rewritten to D", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		r1, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "U123", RequestedTo: "U123", Text: approvedText,
+			Owner: "agent-1", Purpose: "dm",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.dec.answer(r1.DecideID, uiPost)
+		f.poll(t)
+		// Simulate notePostedChannel rewriting U123 -> D456.
+		if err := f.ob.notePostedChannel(&r1, "D456"); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = f.ob.Submit(context.Background(), Draft{
+			Channel: "U123", RequestedTo: "U123", Text: approvedText,
+			Owner: "agent-1", Purpose: "dup dm",
+		})
+		var dup *DuplicatePostError
+		if !errors.As(err, &dup) || dup.Existing.ID != r1.ID {
+			t.Fatalf("err = %v, want *DuplicatePostError for %d", err, r1.ID)
+		}
+	})
+
+	t.Run("canned duplicate refused unless AllowDuplicate", func(t *testing.T) {
+		f := newOutboxFixture(t, PostModeDirect)
+		f.ob.Config.Canned = []CannedResponse{{
+			ID: "howto", Scope: CannedScopeThreadReplyOnly, Text: "Canned reply.",
+		}}
+		r1, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", ThreadTS: "1700000001.000001", CannedID: "howto",
+			Owner: "agent-1", Purpose: "first",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", ThreadTS: "1700000001.000001", CannedID: "howto",
+			Owner: "agent-1", Purpose: "dup",
+		})
+		var dup *DuplicatePostError
+		if !errors.As(err, &dup) || dup.Existing.ID != r1.ID {
+			t.Fatalf("err = %v, want *DuplicatePostError for %d", err, r1.ID)
+		}
+		if _, err := f.ob.Submit(context.Background(), Draft{
+			Channel: "C1", ThreadTS: "1700000001.000001", CannedID: "howto",
+			Owner: "agent-1", Purpose: "intentional", AllowDuplicate: true,
+		}); err != nil {
+			t.Fatalf("canned AllowDuplicate failed: %v", err)
+		}
+	})
 }

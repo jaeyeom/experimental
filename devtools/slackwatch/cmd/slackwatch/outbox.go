@@ -155,6 +155,10 @@ func withOutbox(configPath string, stderr io.Writer, f func(*slackwatch.Outbox) 
 	}
 	defer store.Close()
 	if err := f(newOutbox(configPath, cfg, store, slog.New(slog.NewTextHandler(stderr, nil)), stderr)); err != nil {
+		var dup *slackwatch.DuplicatePostError
+		if errors.As(err, &dup) {
+			return usageErr(stderr, err)
+		}
 		return fail(stderr, err)
 	}
 	return 0
@@ -278,7 +282,7 @@ type postFlags struct {
 	to, textFile, canned, owner, purpose string
 	refs                                 stringList
 	supersedes                           int64
-	unchecked, asJSON                    bool
+	allowDuplicate, unchecked, asJSON    bool
 }
 
 func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
@@ -291,6 +295,7 @@ func parsePostFlags(args []string, stderr io.Writer) (postFlags, int) {
 	fs.StringVar(&f.purpose, "purpose", "", "what the post is for (required)")
 	fs.Var(&f.refs, "ref", "reference such as an issue or PR (repeatable)")
 	supersedes := fs.String("supersedes", "", "outbox id this draft replaces")
+	fs.BoolVar(&f.allowDuplicate, "allow-duplicate", false, "submit even when an identical pending, awaiting-handoff, or recently posted draft exists")
 	fs.BoolVar(&f.unchecked, "owner-unchecked", false, "accept an owner that is not a known target or agent")
 	fs.BoolVar(&f.asJSON, "json", false, "print the outbox record as JSON")
 	pos, err := parseInterspersed(fs, args)
@@ -339,7 +344,7 @@ func cmdPost(configPath string, args []string, stdout, stderr io.Writer) int {
 			return err
 		}
 		d.Text, d.CannedID, d.Owner, d.Purpose, d.Refs = text, f.canned, f.owner, f.purpose, f.refs
-		d.Supersedes = f.supersedes
+		d.Supersedes, d.AllowDuplicate = f.supersedes, f.allowDuplicate
 		r, err := o.Submit(context.Background(), d)
 		if err != nil {
 			return err //nolint:wrapcheck // Already descriptive.
@@ -575,18 +580,7 @@ func cmdOutboxShow(configPath string, args []string, stdout, stderr io.Writer) i
 
 func printOutbox(stdout io.Writer, r slackwatch.OutboxRecord) {
 	fmt.Fprintf(stdout, "outbox %d  %s\n", r.ID, r.State)
-	if r.Reason != "" {
-		fmt.Fprintf(stdout, "reason: %s\n", r.Reason)
-	}
-	if r.Supersedes != 0 {
-		fmt.Fprintf(stdout, "supersedes %d\n", r.Supersedes)
-	}
-	if r.SupersededBy != 0 {
-		fmt.Fprintf(stdout, "superseded by %d\n", r.SupersededBy)
-	}
-	for _, d := range r.DuplicatedBy {
-		fmt.Fprintf(stdout, "duplicated by %d (%s)\n", d.ID, d.State)
-	}
+	printOutboxRelations(stdout, r)
 	fmt.Fprintf(stdout, "destination: %s (channel %s)\n", dest(r), r.Channel)
 	if r.RequestedTo != "" && r.RequestedTo != r.Channel && r.RequestedTo != r.DestName {
 		fmt.Fprintf(stdout, "requested: %s\n", r.RequestedTo)
@@ -612,10 +606,28 @@ func printOutbox(stdout io.Writer, r slackwatch.OutboxRecord) {
 	if r.Manual {
 		fmt.Fprintln(stdout, "manual: true")
 	}
+	if r.AllowDuplicate {
+		fmt.Fprintln(stdout, "allow-duplicate: true")
+	}
 	fmt.Fprintln(stdout, "text (post it verbatim):")
 	fmt.Fprint(stdout, r.Text)
 	if !strings.HasSuffix(r.Text, "\n") {
 		fmt.Fprintln(stdout)
+	}
+}
+
+func printOutboxRelations(stdout io.Writer, r slackwatch.OutboxRecord) {
+	if r.Reason != "" {
+		fmt.Fprintf(stdout, "reason: %s\n", r.Reason)
+	}
+	if r.Supersedes != 0 {
+		fmt.Fprintf(stdout, "supersedes %d\n", r.Supersedes)
+	}
+	if r.SupersededBy != 0 {
+		fmt.Fprintf(stdout, "superseded by %d\n", r.SupersededBy)
+	}
+	for _, d := range r.DuplicatedBy {
+		fmt.Fprintf(stdout, "duplicated by %d (%s)\n", d.ID, d.State)
 	}
 }
 

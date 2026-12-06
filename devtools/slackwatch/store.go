@@ -291,6 +291,12 @@ ALTER TABLE inbound ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
 ALTER TABLE inbound ADD COLUMN outcome_note TEXT NOT NULL DEFAULT '';
 ALTER TABLE inbound ADD COLUMN outcome_at INTEGER NOT NULL DEFAULT 0;
 `,
+	// allow_duplicate records --allow-duplicate on a submitted draft so
+	// pre-post duplicate checks also honor an intentional repost.
+	`
+ALTER TABLE outbox ADD COLUMN allow_duplicate INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX outbox_dedupe ON outbox (channel, thread_ts, text_hash);
+`,
 }
 
 // Store is the slackwatch SQLite database. The server and the CLI each

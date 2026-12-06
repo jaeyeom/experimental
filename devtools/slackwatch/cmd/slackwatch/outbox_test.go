@@ -855,7 +855,9 @@ func TestPostNameRateLimitResumesCursor(t *testing.T) {
 		t.Fatalf("cache deploys = %q ok %v err %v", id, ok, err)
 	}
 	listed := len(e.cursors)
-	e.ok("post", "--to", "#deploys", "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "again")
+	text2 := filepath.Join(e.dir, "draft2.txt")
+	writeFile(t, text2, "second announcement")
+	e.ok("post", "--to", "#deploys", "--text-file", text2, "--owner", "agent-1", "--purpose", "again")
 	if len(e.cursors) != listed {
 		t.Errorf("cache hit listed again: %v", e.cursors)
 	}
@@ -1386,7 +1388,7 @@ func TestPostCannedEndToEnd(t *testing.T) {
 	// Free text identical to canned text still files a decide approval item.
 	sameFile := filepath.Join(e.dir, "same.txt")
 	writeFile(t, sameFile, cannedText)
-	freeOut := e.ok("post", "--to", cmdPostedLink, "--text-file", sameFile, "--owner", "agent-1", "--purpose", "free copy")
+	freeOut := e.ok("post", "--to", cmdPostedLink, "--text-file", sameFile, "--owner", "agent-1", "--purpose", "free copy", "--allow-duplicate")
 	if !strings.Contains(freeOut, "pending approval in decide item") {
 		t.Errorf("free post output = %q", freeOut)
 	}
@@ -1397,5 +1399,69 @@ func TestPostCannedEndToEnd(t *testing.T) {
 	// No self-service add command.
 	if _, _, code := e.run("canned", "add"); code != 2 {
 		t.Fatalf("canned add = %d, want 2", code)
+	}
+}
+
+func TestPostDuplicateRefusedWithExit2AndAllowDuplicate(t *testing.T) {
+	e := newDirectEnv(t, "")
+	threadLink := "https://acme.slack.com/archives/C0123/p1700000050000001"
+
+	// 1. Submit first draft to threadLink.
+	out := e.ok("post", "--to", threadLink, "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "first")
+	if !strings.Contains(out, "outbox 1") {
+		t.Fatalf("post = %q", out)
+	}
+
+	// 2. Duplicate while pending refuses with exit 2 and names id & state.
+	stdout, stderr, code := e.run("post", "--to", threadLink, "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "dup")
+	if code != 2 || stdout != "" {
+		t.Fatalf("pending dup: code=%d stdout=%q stderr=%q, want exit 2", code, stdout, stderr)
+	}
+	for _, want := range []string{"outbox 1", "pending", "--allow-duplicate"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("pending dup stderr = %q, want %q", stderr, want)
+		}
+	}
+
+	// 3. Approve and post outbox 1; duplicate while posted refuses with exit 2 and names permalink.
+	e.dec.answerPost("D-1")
+	e.ok("outbox", "poke", "D-1")
+	e.ok("outbox", "poke", "D-1")
+	r1 := e.record()
+	if r1.State != slackwatch.OutboxPosted || r1.Permalink == "" {
+		t.Fatalf("r1 = %+v, want posted with permalink", r1)
+	}
+	_, stderr, code = e.run("post", "--to", threadLink, "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "dup posted")
+	if code != 2 {
+		t.Fatalf("posted dup: code=%d stderr=%q, want exit 2", code, stderr)
+	}
+	for _, want := range []string{"outbox 1", "posted", r1.Permalink} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("posted dup stderr = %q, want %q", stderr, want)
+		}
+	}
+
+	// 4. --allow-duplicate overrides submit and pre-post check and posts cleanly.
+	out = e.ok("post", "--allow-duplicate", "--to", threadLink, "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "repost")
+	if !strings.Contains(out, "outbox 2") {
+		t.Fatalf("allow-duplicate post = %q", out)
+	}
+	showText, r2 := e.show("2")
+	if !r2.AllowDuplicate || !strings.Contains(showText, "allow-duplicate: true") {
+		t.Errorf("show 2 = %q %+v, want allow-duplicate", showText, r2)
+	}
+	e.dec.answerPost("D-2")
+	e.ok("outbox", "poke", "D-2")
+	e.ok("outbox", "poke", "D-2")
+	if _, r2 = e.show("2"); r2.State != slackwatch.OutboxPosted || len(e.posts) != 2 {
+		t.Fatalf("r2 = %+v posts=%d, want posted with 2 posts", r2, len(e.posts))
+	}
+
+	// 5. Cancelled record does not block resubmission.
+	e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "will cancel")
+	e.ok("outbox", "cancel", "3", "never mind")
+	out = e.ok("post", "--to", "C0123", "--text-file", e.textFile, "--owner", "agent-1", "--purpose", "after cancel")
+	if !strings.Contains(out, "outbox 4") {
+		t.Fatalf("after cancel post = %q", out)
 	}
 }

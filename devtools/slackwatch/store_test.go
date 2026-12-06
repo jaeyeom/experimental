@@ -162,8 +162,8 @@ func TestMigrateFromPreviousHead(t *testing.T) {
 	if _, err := s.DB().Exec(`SELECT outcome, outcome_note, outcome_at, notified FROM inbound`); err != nil {
 		t.Errorf("inbound columns after upgrade: %v", err)
 	}
-	if _, err := s.DB().Exec(`SELECT stuck_notified FROM outbox`); err != nil {
-		t.Errorf("outbox.stuck_notified after upgrade: %v", err)
+	if _, err := s.DB().Exec(`SELECT stuck_notified, allow_duplicate FROM outbox`); err != nil {
+		t.Errorf("outbox columns after upgrade: %v", err)
 	}
 	var v int
 	if err := s.DB().QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {

@@ -262,6 +262,10 @@ const DefaultDecideOwner = "slackwatch"
 // unposted before slackwatch replies on its decide item.
 const DefaultPostStuckAfter = 10 * time.Minute
 
+// DefaultPostDuplicateWindow is how long a posted outbox record blocks an
+// identical resubmission unless --allow-duplicate is passed.
+const DefaultPostDuplicateWindow = 7 * 24 * time.Hour
+
 // PostSuccessReplyNone and PostSuccessReplyReply control whether a
 // successful post replies on its decide item before closing it.
 const (
@@ -286,7 +290,8 @@ var ErrPostingOff = errors.New("posting is disabled: set post.mode to handoff or
 // decide ask, so answers notify that target and not decide's default.
 // StuckAfter is how long an approved record may wait unposted before
 // slackwatch replies on its decide item. SuccessReply is "none" (default,
-// close quietly) or "reply".
+// close quietly) or "reply". DuplicateWindow is how long a posted record
+// blocks an identical resubmission (default 168h; 0s disables).
 type PostConfig struct {
 	Mode           string `json:"mode"`
 	Agent          string `json:"agent"`
@@ -297,9 +302,10 @@ type PostConfig struct {
 	Footer         string `json:"footer"`
 	DecideOwner    string `json:"decideOwner"`
 	// DecideNotifyPane is any target decide accepts for --notify-pane.
-	DecideNotifyPane string   `json:"decideNotifyPane"`
-	StuckAfter       Duration `json:"stuckAfter"`
-	SuccessReply     string   `json:"successReply"`
+	DecideNotifyPane string    `json:"decideNotifyPane"`
+	StuckAfter       Duration  `json:"stuckAfter"`
+	SuccessReply     string    `json:"successReply"`
+	DuplicateWindow  *Duration `json:"duplicateWindow"`
 }
 
 // DecideOwnerOrDefault is the owner of the decide items slackwatch
@@ -325,6 +331,15 @@ func (p PostConfig) SuccessReplyOrDefault() string {
 		return PostSuccessReplyNone
 	}
 	return p.SuccessReply
+}
+
+// DuplicateWindowOrDefault is DuplicateWindow, or DefaultPostDuplicateWindow
+// when unset. Zero disables blocking on already-posted records.
+func (p PostConfig) DuplicateWindowOrDefault() time.Duration {
+	if p.DuplicateWindow != nil {
+		return p.DuplicateWindow.Duration
+	}
+	return DefaultPostDuplicateWindow
 }
 
 // CheckPost reports whether the config allows posting. It returns
@@ -356,13 +371,23 @@ func (c Config) CheckPost() error {
 	if p.ExpectUser == "" {
 		return fmt.Errorf("post.mode is %s but post.expectUser is not set", p.Mode)
 	}
+	if err := p.validateOptions(); err != nil {
+		return err
+	}
+	return c.checkFooterRemoved()
+}
+
+func (p PostConfig) validateOptions() error {
 	if p.SuccessReply != "" && !ValidPostSuccessReply(p.SuccessReply) {
 		return fmt.Errorf("post.successReply %q must be %s or %s", p.SuccessReply, PostSuccessReplyNone, PostSuccessReplyReply)
 	}
 	if p.StuckAfter.Duration < 0 {
 		return errors.New("post.stuckAfter must not be negative")
 	}
-	return c.checkFooterRemoved()
+	if p.DuplicateWindow != nil && p.DuplicateWindow.Duration < 0 {
+		return errors.New("post.duplicateWindow must not be negative")
+	}
+	return nil
 }
 
 // checkFooterRemoved reports a post.footer that footerPattern does not
@@ -536,11 +561,8 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.ReopenOn != "" && !ValidReopenOn(cfg.ReopenOn) {
 		return Config{}, fmt.Errorf("parse slackwatch config %s: reopenOn %q must be %s or %s", path, cfg.ReopenOn, ReopenOnAny, ReopenOnAddressed)
 	}
-	if cfg.Post.SuccessReply != "" && !ValidPostSuccessReply(cfg.Post.SuccessReply) {
-		return Config{}, fmt.Errorf("parse slackwatch config %s: post.successReply %q must be %s or %s", path, cfg.Post.SuccessReply, PostSuccessReplyNone, PostSuccessReplyReply)
-	}
-	if cfg.Post.StuckAfter.Duration < 0 {
-		return Config{}, fmt.Errorf("parse slackwatch config %s: post.stuckAfter must not be negative", path)
+	if err := cfg.Post.validateOptions(); err != nil {
+		return Config{}, fmt.Errorf("parse slackwatch config %s: %w", path, err)
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("parse slackwatch config %s: trailing data after JSON object", path)

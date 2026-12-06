@@ -103,26 +103,27 @@ type OutboxRecord struct {
 	Channel string `json:"channel"`
 	// RequestedTo is the destination the user typed, such as a user id
 	// or @name. Channel is the conversation events arrive on.
-	RequestedTo  string   `json:"requestedTo,omitempty"`
-	ThreadTS     string   `json:"threadTs,omitempty"`
-	DestName     string   `json:"destName,omitempty"`
-	ParentLink   string   `json:"parentLink,omitempty"`
-	Text         string   `json:"text"`
-	TextHash     string   `json:"textHash"`
-	Owner        string   `json:"owner"`
-	Purpose      string   `json:"purpose"`
-	Refs         []string `json:"refs"`
-	State        string   `json:"state"`
-	Reason       string   `json:"reason,omitempty"`
-	DecideID     string   `json:"decideId,omitempty"`
-	CannedID     string   `json:"cannedId,omitempty"`
-	DecideClosed bool     `json:"decideClosed"`
-	Answer       string   `json:"answer,omitempty"`
-	PostTS       string   `json:"postTs,omitempty"`
-	Permalink    string   `json:"permalink,omitempty"`
-	PostedText   string   `json:"postedText,omitempty"`
-	WatchID      int64    `json:"watchId,omitempty"`
-	Manual       bool     `json:"manual"`
+	RequestedTo    string   `json:"requestedTo,omitempty"`
+	ThreadTS       string   `json:"threadTs,omitempty"`
+	DestName       string   `json:"destName,omitempty"`
+	ParentLink     string   `json:"parentLink,omitempty"`
+	Text           string   `json:"text"`
+	TextHash       string   `json:"textHash"`
+	Owner          string   `json:"owner"`
+	Purpose        string   `json:"purpose"`
+	Refs           []string `json:"refs"`
+	State          string   `json:"state"`
+	Reason         string   `json:"reason,omitempty"`
+	DecideID       string   `json:"decideId,omitempty"`
+	CannedID       string   `json:"cannedId,omitempty"`
+	DecideClosed   bool     `json:"decideClosed"`
+	Answer         string   `json:"answer,omitempty"`
+	PostTS         string   `json:"postTs,omitempty"`
+	Permalink      string   `json:"permalink,omitempty"`
+	PostedText     string   `json:"postedText,omitempty"`
+	WatchID        int64    `json:"watchId,omitempty"`
+	Manual         bool     `json:"manual"`
+	AllowDuplicate bool     `json:"allowDuplicate,omitempty"`
 	// Supersedes is the outbox id this draft replaces. 0 means none.
 	Supersedes int64 `json:"supersedes,omitempty"`
 	// SupersededBy is the outbox id that replaced this one. It is not
@@ -597,6 +598,26 @@ type Draft struct {
 	// superseded. An open or failed record is cancelled only after this
 	// draft is stored; one that finished without a post is only linked.
 	Supersedes int64
+	// AllowDuplicate overrides the duplicate draft check for an intentional
+	// repost when an identical pending, awaiting-handoff, or recently posted
+	// record already exists.
+	AllowDuplicate bool
+}
+
+// DuplicatePostError refuses a draft because an existing outbox record
+// targets the same destination with the same text.
+type DuplicatePostError struct {
+	Existing OutboxRecord
+}
+
+// Error describes the conflicting outbox record and how to override it.
+func (e *DuplicatePostError) Error() string {
+	desc := fmt.Sprintf("outbox %d (%s", e.Existing.ID, e.Existing.State)
+	if e.Existing.State == OutboxPosted && e.Existing.Permalink != "" {
+		desc += ", " + e.Existing.Permalink
+	}
+	desc += ")"
+	return fmt.Sprintf("duplicate draft: %s already has the same text for this destination; pass --allow-duplicate to submit anyway", desc)
 }
 
 // Outbox runs slackwatch post: it files the decide item, applies the
@@ -683,11 +704,14 @@ func (o *Outbox) Submit(ctx context.Context, d Draft) (OutboxRecord, error) {
 	}
 	now := o.now()
 	hash := TextHash(d.Text)
+	if err := o.checkSubmitDuplicate(cfg, d, hash, now); err != nil {
+		return OutboxRecord{}, err
+	}
 	res, err := o.Store.db.Exec(`INSERT INTO outbox
-(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, schema_version, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, allow_duplicate, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.Channel, d.RequestedTo, d.ThreadTS, d.DestName, d.ParentLink, d.Text, hash, d.Owner, d.Purpose,
-		strings.Join(d.Refs, refsSep), OutboxSchemaVersion, now.Unix(), now.Unix())
+		strings.Join(d.Refs, refsSep), d.AllowDuplicate, OutboxSchemaVersion, now.Unix(), now.Unix())
 	if err != nil {
 		return OutboxRecord{}, fmt.Errorf("add outbox record: %w", err)
 	}
@@ -740,11 +764,14 @@ func (o *Outbox) submitCanned(ctx context.Context, cfg Config, d Draft) (OutboxR
 	}
 	now := o.now()
 	hash := TextHash(d.Text)
+	if err := o.checkSubmitDuplicate(cfg, d, hash, now); err != nil {
+		return OutboxRecord{}, err
+	}
 	res, err := o.Store.db.Exec(`INSERT INTO outbox
-(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, state, canned_id, schema_version, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+(channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs, state, canned_id, allow_duplicate, schema_version, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.Channel, d.RequestedTo, d.ThreadTS, d.DestName, d.ParentLink, d.Text, hash, d.Owner, d.Purpose,
-		strings.Join(d.Refs, refsSep), state, canned.ID, OutboxSchemaVersion, now.Unix(), now.Unix())
+		strings.Join(d.Refs, refsSep), state, canned.ID, d.AllowDuplicate, OutboxSchemaVersion, now.Unix(), now.Unix())
 	if err != nil {
 		return OutboxRecord{}, fmt.Errorf("add outbox record: %w", err)
 	}
@@ -1537,6 +1564,9 @@ func (o *Outbox) applyOpenVerdict(ctx context.Context, cfg Config, r OutboxRecor
 }
 
 func (o *Outbox) promoteApproved(ctx context.Context, cfg Config, r OutboxRecord, from, answer string, clearRejection bool) error {
+	if err := o.checkPrePostDuplicate(cfg, r); err != nil {
+		return o.reject(ctx, r, from, err.Error())
+	}
 	next := OutboxAwaitingHandoff
 	if cfg.Post.Mode == PostModeDirect {
 		next = OutboxApproved
@@ -1989,6 +2019,9 @@ func (o *Outbox) postDirect(ctx context.Context, cfg Config, r OutboxRecord) err
 	if TextHash(r.Text) != r.TextHash {
 		return o.reject(ctx, r, OutboxApproved, "the stored text no longer matches its hash")
 	}
+	if err := o.checkPrePostDuplicate(cfg, r); err != nil {
+		return o.reject(ctx, r, OutboxApproved, err.Error())
+	}
 	moved, err := o.Store.moveOutbox(r.ID, []string{OutboxApproved}, outboxUpdate{state: OutboxPosting, reason: ptr("")}, o.Now())
 	if err != nil || !moved {
 		return err
@@ -2126,13 +2159,11 @@ func (o *Outbox) Retry(ctx context.Context, id int64, force bool) (OutboxRecord,
 	default:
 		return OutboxRecord{}, fmt.Errorf("outbox %d is %s, not %s", id, r.State, OutboxFailed)
 	}
-	if !force {
-		if err := o.Store.checkNewerDuplicates(r); err != nil {
-			return OutboxRecord{}, err
-		}
-	}
 	cfg, err := o.config()
 	if err != nil {
+		return OutboxRecord{}, err
+	}
+	if err := o.checkRetryDuplicates(cfg, r, force); err != nil {
 		return OutboxRecord{}, err
 	}
 	if _, err := o.retryChecks(ctx, r); err != nil {
@@ -2791,7 +2822,7 @@ WHERE id = ? AND state IN (?, ?, ?, ?)`, args...)
 }
 
 const outboxCols = `id, channel, requested_to, thread_ts, dest_name, parent_link, text, text_hash, owner, purpose, refs,
-state, reason, decide_id, canned_id, decide_closed, answer, post_ts, permalink, posted_text, watch_id, manual, supersedes, schema_version, created_at, updated_at`
+state, reason, decide_id, canned_id, decide_closed, answer, post_ts, permalink, posted_text, watch_id, manual, allow_duplicate, supersedes, schema_version, created_at, updated_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -2804,7 +2835,7 @@ func scanOutbox(sc scanner) (OutboxRecord, error) {
 	var created, updated int64
 	if err := sc.Scan(&r.ID, &r.Channel, &r.RequestedTo, &r.ThreadTS, &r.DestName, &r.ParentLink, &r.Text, &r.TextHash,
 		&r.Owner, &r.Purpose, &refs, &r.State, &r.Reason, &r.DecideID, &r.CannedID, &r.DecideClosed, &r.Answer,
-		&r.PostTS, &r.Permalink, &r.PostedText, &watchID, &r.Manual, &r.Supersedes, &r.SchemaVersion, &created, &updated); err != nil {
+		&r.PostTS, &r.Permalink, &r.PostedText, &watchID, &r.Manual, &r.AllowDuplicate, &r.Supersedes, &r.SchemaVersion, &created, &updated); err != nil {
 		return OutboxRecord{}, err //nolint:wrapcheck // Wrapped by callers.
 	}
 	r.Refs = []string{}
@@ -3223,4 +3254,117 @@ func matchOutbox(m Message, rs []OutboxRecord, footer *regexp.Regexp) (OutboxRec
 // normalized text, for outbox show.
 func (s *Store) DuplicatedBy(r OutboxRecord) ([]OutboxDup, error) {
 	return s.newerDuplicates(r, true)
+}
+
+type duplicateCheck struct {
+	channel     string
+	requestedTo string
+	threadTS    string
+	textHash    string
+	excludeID   int64
+	selfID      int64
+	dupWindow   time.Duration
+	now         time.Time
+}
+
+func (o *Outbox) checkSubmitDuplicate(cfg Config, d Draft, hash string, now time.Time) error {
+	if d.AllowDuplicate {
+		return nil
+	}
+	return o.Store.checkDuplicatePost(duplicateCheck{
+		channel:     d.Channel,
+		requestedTo: d.RequestedTo,
+		threadTS:    d.ThreadTS,
+		textHash:    hash,
+		excludeID:   d.Supersedes,
+		dupWindow:   cfg.Post.DuplicateWindowOrDefault(),
+		now:         now,
+	})
+}
+
+func (o *Outbox) checkPrePostDuplicate(cfg Config, r OutboxRecord) error {
+	if r.AllowDuplicate {
+		return nil
+	}
+	return o.Store.checkDuplicatePost(duplicateCheck{
+		channel:     r.Channel,
+		requestedTo: r.RequestedTo,
+		threadTS:    r.ThreadTS,
+		textHash:    r.TextHash,
+		selfID:      r.ID,
+		dupWindow:   cfg.Post.DuplicateWindowOrDefault(),
+		now:         o.now(),
+	})
+}
+
+func (o *Outbox) checkRetryDuplicates(cfg Config, r OutboxRecord, force bool) error {
+	if force {
+		return nil
+	}
+	if err := o.Store.checkNewerDuplicates(r); err != nil {
+		return err
+	}
+	return o.checkPrePostDuplicate(cfg, r)
+}
+
+func (s *Store) checkDuplicatePost(c duplicateCheck) error {
+	candidates, err := s.duplicateCandidates(c)
+	if err != nil {
+		return err
+	}
+	for _, cand := range candidates {
+		if isBlockingDuplicate(cand, c) {
+			return &DuplicatePostError{Existing: cand}
+		}
+	}
+	return nil
+}
+
+func (s *Store) duplicateCandidates(c duplicateCheck) ([]OutboxRecord, error) {
+	where := `thread_ts = ? AND text_hash = ? AND state IN (?, ?, ?, ?, ?)`
+	args := []any{c.threadTS, c.textHash, OutboxPending, OutboxApproved, OutboxPosting, OutboxAwaitingHandoff, OutboxPosted}
+	if UserID(c.channel) {
+		req := c.requestedTo
+		if req == "" {
+			req = c.channel
+		}
+		where += ` AND (channel = ? OR (requested_to <> '' AND requested_to IN (?, ?)))`
+		args = append(args, c.channel, c.channel, req)
+	} else {
+		where += ` AND channel = ?`
+		args = append(args, c.channel)
+	}
+	if c.excludeID != 0 {
+		where += ` AND id <> ?`
+		args = append(args, c.excludeID)
+	}
+	if c.selfID != 0 {
+		where += ` AND id <> ?`
+		args = append(args, c.selfID)
+	}
+	recs, err := s.listOutbox(where, args...)
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(recs)
+	return recs, nil
+}
+
+func isBlockingDuplicate(cand OutboxRecord, c duplicateCheck) bool {
+	if cand.State == OutboxPosted {
+		return c.dupWindow > 0 && c.now.Sub(cand.UpdatedAt) <= c.dupWindow
+	}
+	if c.selfID == 0 {
+		return true
+	}
+	switch cand.State {
+	case OutboxPosting:
+		return true
+	case OutboxApproved, OutboxAwaitingHandoff:
+		return cand.ID < c.selfID || !cand.AllowDuplicate
+	case OutboxPending:
+		return cand.ID < c.selfID
+	default:
+		return false
+	}
 }

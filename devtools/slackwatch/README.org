@@ -230,6 +230,7 @@ drafts created with ~slackwatch post~.
 | ~post.footer~ | none | Direct mode: text appended to every post. When set, startup checks that normalizing "text" plus the footer yields "text". |
 | ~post.pinSalt~ | none | Direct mode: salt of the token pin. ~slackwatch pin~ sets it. |
 | ~post.tokenPin~ | none | Direct mode: pin of the write token. ~slackwatch pin~ sets it. |
+| ~post.duplicateWindow~ | ~"168h"~ | How long a ~posted~ outbox record blocks an identical resubmission (7 days). ~"0s"~ disables blocking on posted records. |
 | ~enrich~ | none | List of ~{match, command, timeoutSeconds}~. When ~match~ (a regex) matches a notice's text or its links, ~command~ (an argv list, run with no shell) gets the notice as JSON on stdin: ~channel~, ~ts~, ~author~, ~text~, ~links~, ~permalink~, ~captures~ (index 0 is the whole match), and ~named~ groups. Its stdout, capped at 2 KB and marked ~[truncated]~, is appended to the notice as an enrichment block. A non-zero exit, a timeout (default 10 s), or a crash adds ~enrichment failed: <reason>~ instead; the notice is still delivered. Matching notices are delivered from a goroutine, so a slow command delays only that notice. Blocks follow config order. The output is data from a local command that may echo Slack content. |
 | ~inbound.target~ | none | Required when ~inbound~ is set. Agent notified of a new DM or mention. Looked up in ~targets~. |
 | ~inbound.kinds~ | ~dm~ and ~mention~ | Which stored inbound messages to notify. |
@@ -703,7 +704,7 @@ does not send a new message.
 
 | Command | Does |
 |---------+------|
-| ~post --to DEST --text-file F --owner T --purpose S [--ref R ...] [--supersedes ID] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
+| ~post --to DEST --text-file F --owner T --purpose S [--ref R ...] [--supersedes ID] [--allow-duplicate] [--owner-unchecked] [--json]~ | Store the draft and file its decide item. Prints the outbox id. Refuses with exit 2 if an identical draft to the same destination is ~pending~, ~approved~, ~posting~, ~awaiting-handoff~, or ~posted~ within ~post.duplicateWindow~ (default 7 days); ~--allow-duplicate~ overrides. ~--supersedes~ links an older draft that is still open or finished without a post (rejected, cancelled, dropped, mismatch, failed) once this one is stored; an open or failed one is cancelled. |
 | ~outbox ls [--state S] [--json]~ | List outbox records. |
 | ~outbox show <id> [--json]~ | Show a record, ending with its exact text. |
 | ~outbox posted [--manual] <id> <permalink>~ | Report a handoff post, or with ~--manual~ a post made by hand. |

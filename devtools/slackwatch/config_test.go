@@ -336,8 +336,9 @@ func TestPostStuckAfterAndSuccessReplyConfig(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"bad successReply": `{"post": {"successReply": "loud"}}`,
-		"neg stuckAfter":   `{"post": {"stuckAfter": "-1m"}}`,
+		"bad successReply":    `{"post": {"successReply": "loud"}}`,
+		"neg stuckAfter":      `{"post": {"stuckAfter": "-1m"}}`,
+		"neg duplicateWindow": `{"post": {"duplicateWindow": "-1m"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := writeFile(t, "bad-post.json", body, 0o600)
@@ -345,5 +346,36 @@ func TestPostStuckAfterAndSuccessReplyConfig(t *testing.T) {
 				t.Fatalf("%s: expected error", name)
 			}
 		})
+	}
+}
+
+func TestPostDuplicateWindowConfig(t *testing.T) {
+	cfg, err := LoadConfig(filepath.Join(t.TempDir(), "missing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Post.DuplicateWindowOrDefault(); got != DefaultPostDuplicateWindow {
+		t.Errorf("default duplicateWindow = %v, want %v", got, DefaultPostDuplicateWindow)
+	}
+	if DefaultPostDuplicateWindow != 7*24*time.Hour {
+		t.Errorf("DefaultPostDuplicateWindow = %v, want 168h", DefaultPostDuplicateWindow)
+	}
+
+	p := writeFile(t, "post-dup-24h.json", `{"post": {"duplicateWindow": "24h"}}`, 0o600)
+	cfg, err = LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Post.DuplicateWindowOrDefault(); got != 24*time.Hour {
+		t.Errorf("custom duplicateWindow = %v, want 24h", got)
+	}
+
+	pZero := writeFile(t, "post-dup-0s.json", `{"post": {"duplicateWindow": "0s"}}`, 0o600)
+	cfg, err = LoadConfig(pZero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Post.DuplicateWindowOrDefault(); got != 0 {
+		t.Errorf("zero duplicateWindow = %v, want 0", got)
 	}
 }
