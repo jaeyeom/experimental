@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.4.0](https://github.com/jaeyeom/experimental/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* **fork-keeper:** bundle review skill, doctor check, /fork-keeper ([9c654c4](https://github.com/jaeyeom/experimental/commit/9c654c46e9303381c041bba72f4ec33656e34bfa)), closes [#1282](https://github.com/jaeyeom/experimental/issues/1282)
+* **fork-keeper:** configure agy as top-level reviewer_cmd ([c525bee](https://github.com/jaeyeom/experimental/commit/c525beeb91ea5a49ecbb9a827c5e3bc1b35476e7))
+* **linters:** add testsleep analyzer and remove fixed sleeps from tests ([c553953](https://github.com/jaeyeom/experimental/commit/c55395358d1eea553df571d194d14c4fb3a34be6))
+* **memstore/tui:** implement Browse tab for approved data and search ([29a27dc](https://github.com/jaeyeom/experimental/commit/29a27dc74ea8be597eddb90edc4c73aff0c4d9b7)), closes [#1280](https://github.com/jaeyeom/experimental/issues/1280)
+* **memstore/tui:** implement Triage tab with preview and bulk approve ([12bea8c](https://github.com/jaeyeom/experimental/commit/12bea8c1cdcd2d6ebc1ba791d3a4b7842e8f49d9)), closes [#1279](https://github.com/jaeyeom/experimental/issues/1279)
+* **memstore:** add Bubble Tea deps and memstore/tui two-tab shell ([c749cc8](https://github.com/jaeyeom/experimental/commit/c749cc849a537b3a989fd6ab6b7ec950736be701)), closes [#1278](https://github.com/jaeyeom/experimental/issues/1278)
+* **memstore:** add ListEntities API and cross-vault triage approval ([73fb569](https://github.com/jaeyeom/experimental/commit/73fb569345a64922685bc06c6eec0281d59dbe9c)), closes [#1277](https://github.com/jaeyeom/experimental/issues/1277)
+* **pylinters:** add py-test-sleep for fixed waits in Python tests ([9b60f36](https://github.com/jaeyeom/experimental/commit/9b60f3636d1acab340ed6b8cb762822d19befe8c))
+* **quotapace:** gate combined thresholds, trend, reopen gap ([cf64cf2](https://github.com/jaeyeom/experimental/commit/cf64cf2d52ac986ede1ba8e6d57e3ee041375285)), closes [#1290](https://github.com/jaeyeom/experimental/issues/1290)
+* **quotapace:** harden state writes, notify parsing, doctor ([202ee5d](https://github.com/jaeyeom/experimental/commit/202ee5d98fcbf3f40becc38889d703ded9cdbe01)), closes [#1292](https://github.com/jaeyeom/experimental/issues/1292)
+* **quotapace:** quotapace-collect-NAME plugin collectors ([4170950](https://github.com/jaeyeom/experimental/commit/4170950197a34111fd338d7d0327048cae6c7631)), closes [#1291](https://github.com/jaeyeom/experimental/issues/1291)
+* **setup-herdr:** install local agy detection manifest override ([491dfd7](https://github.com/jaeyeom/experimental/commit/491dfd75ab3ee2649e09c056b6b896d331b9b8e7)), closes [#1283](https://github.com/jaeyeom/experimental/issues/1283)
+* **slackwatch:** add hub posting mode for satellite forwarding ([574728c](https://github.com/jaeyeom/experimental/commit/574728c3aea4780551f488f71bb8134c108f223e)), closes [#1297](https://github.com/jaeyeom/experimental/issues/1297)
+* **slackwatch:** guard plain-text [@mentions](https://github.com/mentions) and render preview ([4c5e1a5](https://github.com/jaeyeom/experimental/commit/4c5e1a5ee34ee11aab86994d06ca1e38b2c21d95)), closes [#1298](https://github.com/jaeyeom/experimental/issues/1298)
+* **slackwatch:** mark notices with an outcome, add digest ([7148698](https://github.com/jaeyeom/experimental/commit/71486981cce9de6fd3a2f28446db3303001d5508)), closes [#1287](https://github.com/jaeyeom/experimental/issues/1287)
+* **slackwatch:** per-notice enrichment command hook ([0aa635d](https://github.com/jaeyeom/experimental/commit/0aa635da6883e53eef205f18ed9a809588314593)), closes [#1288](https://github.com/jaeyeom/experimental/issues/1288)
+* **slackwatch:** refuse duplicate post drafts ([1397c95](https://github.com/jaeyeom/experimental/commit/1397c952a41b426a2d7b2907ca4722807ccffee4)), closes [#1295](https://github.com/jaeyeom/experimental/issues/1295)
+* **slackwatch:** refuse outbox retry on newer same-text draft ([85f7d34](https://github.com/jaeyeom/experimental/commit/85f7d34997a064d1bd899a05425231be781ea5a4)), closes [#1286](https://github.com/jaeyeom/experimental/issues/1286)
+* **slackwatch:** verify --owner against caller's held names ([ed96527](https://github.com/jaeyeom/experimental/commit/ed9652751bba31a08cb21574ad6d57f890201ae1)), closes [#1296](https://github.com/jaeyeom/experimental/issues/1296)
+
+
+### Bug Fixes
+
+* **deps:** resolve Dependabot alerts in uv.lock ([ed2b399](https://github.com/jaeyeom/experimental/commit/ed2b399ff08d25c5f158efd8f56b3c4d32f4ef3b)), closes [#1293](https://github.com/jaeyeom/experimental/issues/1293)
+* **slackwatch:** append outcome migration, add upgrade test ([163280e](https://github.com/jaeyeom/experimental/commit/163280e515524f9e8b421cc3b487fe0f8858838e)), closes [#1289](https://github.com/jaeyeom/experimental/issues/1289)
+* **spacemacs:** load decide.el from chorong-sh/chorong ([e9c8e86](https://github.com/jaeyeom/experimental/commit/e9c8e86a9d2b4241a221146d5521816fcceea9be)), closes [#1285](https://github.com/jaeyeom/experimental/issues/1285)
+
+
+### Documentation
+
+* **memstore/tui:** add golden tests, README.org docs, and skill update ([390e562](https://github.com/jaeyeom/experimental/commit/390e5623cb9a5d1d414b127d5bc981931d181697)), closes [#1281](https://github.com/jaeyeom/experimental/issues/1281)
+
 ## [0.3.0](https://github.com/jaeyeom/experimental/compare/v0.2.0...v0.3.0) (2026-11-28)
 
 
