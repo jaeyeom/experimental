@@ -28,7 +28,6 @@
 ;;   Slack ...................... Slack integration
 ;;   ASCII Image ................. ASCII art rendering
 ;;   EAF ....................... Emacs Application Framework
-;;   Copilot .................... GitHub Copilot
 ;;   GPTel and Aider ............ GPTel backends and Aider
 ;;   Alert.el ................... Claude Code notifications
 ;;   Claude Code ................. claude-code.el integration
@@ -111,9 +110,6 @@
 (declare-function agent-shell-prompt-compose "agent-shell" ())
 (declare-function agent-shell-subscribe-to "agent-shell" t)
 (declare-function agent-shell-unsubscribe "agent-shell" t)
-
-;; Copilot Functions
-(declare-function copilot-mode "copilot" ())
 
 ;; Eshell Functions
 (declare-function eshell-fn-on-files "em-unix" t)
@@ -283,10 +279,6 @@
 ;; Vterm
 (defvar vterm-mode-map)
 
-;; Copilot
-(defvar copilot-completion-map)
-(defvar company-frontends)
-
 ;; OpenAI/GPTel
 (defvar openai-key)
 
@@ -384,7 +376,6 @@ This function should only modify configuration layer settings."
       eww
       (git :variables
            git-enable-magit-delta-plugin t)
-      github-copilot
       (go :variables
           go-backend (if my/termux-p 'go-mode 'lsp)
           go-use-golangci-lint t
@@ -504,7 +495,6 @@ This function should only modify configuration layer settings."
      ;; consult-gh
      ;; consult-gh-embark
      ;; consult-gh-forge
-     copilot-chat
      cov
      (decide :location (recipe :fetcher github
                                :repo "chorong-sh/chorong"
@@ -2131,30 +2121,6 @@ Uses image2ascii with color support."
     (if my/termux-p
         (add-hook 'go-mode-hook #'my/go-mode-setup)
       (add-hook 'go-mode-hook #'my/go-mode-lsp-setup)))
-
-  ;;; Copilot
-  (with-eval-after-load 'company
-    ;; disable inline previews
-    (delq 'company-preview-if-just-one-frontend company-frontends))
-
-  (defvar copilot-disable-predicates)
-  (with-eval-after-load 'copilot
-    ;; The state nil works, but '(insert emacs hybrid) does not work. Why?
-    (evil-define-key nil copilot-completion-map (kbd "<tab>") 'copilot-accept-completion)
-    (evil-define-key nil copilot-completion-map (kbd "TAB") 'copilot-accept-completion)
-    (evil-define-key nil copilot-completion-map (kbd "C-TAB") 'copilot-accept-completion-by-word)
-    (evil-define-key nil copilot-completion-map (kbd "C-<tab>") 'copilot-accept-completion-by-word)
-    (evil-define-key nil copilot-completion-map (kbd "C-<next>") 'copilot-next-completion)
-    (evil-define-key nil copilot-completion-map (kbd "C-<prior>") 'copilot-previous-completion)
-    ;; Disable Copilot for sensitive files
-    (add-to-list 'copilot-disable-predicates
-                 (lambda ()
-                   (when buffer-file-name
-                     (string-match-p "\\.env\\(?:\\..*\\)?$\\|\\.envrc$"
-                                     (file-name-nondirectory buffer-file-name))))))
-
-  (when (fboundp #'copilot-mode)
-    (add-hook 'prog-mode-hook #'copilot-mode))
 
   ;;; GPTel and Aider
   (setq-default openai-key (auth-source-pass-get 'secret "platform.openai.com")
