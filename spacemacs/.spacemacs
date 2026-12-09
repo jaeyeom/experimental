@@ -2112,6 +2112,9 @@ Uses image2ascii with color support."
     (add-hook 'eaf-mode-hook (lambda () (setq mode-line-format nil)))
     )
 
+  (with-eval-after-load 'lsp-mode
+    (setopt lsp-disabled-clients '(semgrep-ls)))
+
   (with-eval-after-load 'go-mode
     (defun my/go-mode-lsp-setup ()
       (add-hook 'before-save-hook #'lsp-organize-imports t t))
