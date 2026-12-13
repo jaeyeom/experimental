@@ -2,5 +2,7 @@
 # Installs Rust development tools:
 # - setup-cargo.yml provides: rustc, cargo, rustfmt, clippy + shell PATH setup
 # - rust-analyzer.yml provides: rust-analyzer (separate component/package)
+# - cargo-nextest.yml provides: cargo-nextest (fast Rust test runner)
 - import_playbook: setup-cargo.yml
 - import_playbook: rust-analyzer.yml
+- import_playbook: cargo-nextest.yml

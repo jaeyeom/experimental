@@ -469,6 +469,26 @@ func TestCargoInstallMethod(t *testing.T) {
 		"cargo install-update -g cplt",
 		"cplt_update_result",
 	})
+
+	lockedMethod := CargoInstallMethod{Name: "cargo-nextest", Locked: true}
+	lockedGot := lockedMethod.RenderInstallTask("cargo-nextest")
+	assertContains(t, lockedGot, []string{
+		"cargo_nextest_installed",
+		"cargo install --locked cargo-nextest",
+		"cargo install-update --locked cargo-nextest",
+		"cargo_nextest_update_result",
+	})
+
+	lockedGitMethod := CargoInstallMethod{
+		Name:   "cplt",
+		Git:    "https://github.com/jaeyeom/cplt.git",
+		Locked: true,
+	}
+	lockedGitGot := lockedGitMethod.RenderInstallTask("cplt")
+	assertContains(t, lockedGitGot, []string{
+		"cargo install --locked --git https://github.com/jaeyeom/cplt.git",
+		"cargo install-update --locked -g cplt",
+	})
 }
 
 func TestNpmInstallMethod(t *testing.T) {

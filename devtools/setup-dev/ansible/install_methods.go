@@ -441,8 +441,9 @@ func (r RustupComponentMethod) RenderBlockInstallTask(command string) string {
 // CargoInstallMethod handles installation via Rust cargo command.
 // Includes update logic using cargo-install-update.
 type CargoInstallMethod struct {
-	Name string
-	Git  string
+	Name   string
+	Git    string
+	Locked bool
 }
 
 func (c CargoInstallMethod) GetMethodType() string {
@@ -462,11 +463,15 @@ func (c CargoInstallMethod) RenderSetupTasks(_ string) string {
 
 func (c CargoInstallMethod) RenderInstallTask(command string) string {
 	commandID := strings.ReplaceAll(command, "-", "_")
-	installCmd := "cargo install " + c.Name
-	updateCmd := "cargo install-update " + c.Name
+	lockFlag := ""
+	if c.Locked {
+		lockFlag = "--locked "
+	}
+	installCmd := "cargo install " + lockFlag + c.Name
+	updateCmd := "cargo install-update " + lockFlag + c.Name
 	if c.Git != "" {
-		installCmd = "cargo install --git " + c.Git
-		updateCmd = "cargo install-update -g " + c.Name
+		installCmd = "cargo install " + lockFlag + "--git " + c.Git
+		updateCmd = "cargo install-update " + lockFlag + "-g " + c.Name
 	}
 	task := `    - name: Check if ` + command + ` is installed
       shell: command -v ` + command + `

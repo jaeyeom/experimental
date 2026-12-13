@@ -331,6 +331,15 @@ var platformSpecificTools = []PlatformSpecificTool{
 		},
 	},
 	{
+		// cargo-nextest enforces --locked at compile time via a tripwire crate.
+		command: "cargo-nextest",
+		platforms: map[PlatformName]InstallMethod{
+			PlatformDarwin:     BrewInstallMethod{Name: "cargo-nextest"},
+			PlatformDebianLike: CargoInstallMethod{Name: "cargo-nextest", Locked: true},
+			PlatformTermux:     CargoInstallMethod{Name: "cargo-nextest", Locked: true},
+		},
+	},
+	{
 		command: "cargo-outdated",
 		platforms: map[PlatformName]InstallMethod{
 			PlatformAll: CargoInstallMethod{Name: "cargo-outdated"},

@@ -541,6 +541,7 @@ sh_test(
         "buildozer.yml",
         "cargo.yml",
         "cargo-install-update.yml",
+        "cargo-nextest.yml",
         "check-jsonschema.yml",
         "checkstyle.yml",
         "circleci.yml",
@@ -888,6 +889,28 @@ sh_test(
     data = [
         "cargo.yml",
         "cargo-install-update.yml",
+        "gather-facts.yml",
+        "libssl-dev.yml",
+        "pkg-config.yml",
+        "rustup.yml",
+        "setup-cargo.yml",
+        "setup-rust.yml",
+        "setup-shell-profile.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
+    name = "cargo-nextest_syntax_test",
+    srcs = ["test_ansible_syntax.sh"],
+    args = ["cargo-nextest.yml"],
+    data = [
+        "cargo.yml",
+        "cargo-install-update.yml",
+        "cargo-nextest.yml",
         "gather-facts.yml",
         "libssl-dev.yml",
         "pkg-config.yml",
@@ -4241,7 +4264,11 @@ sh_test(
     args = ["setup-rust-tools.yml"],
     data = [
         "cargo.yml",
+        "cargo-install-update.yml",
+        "cargo-nextest.yml",
         "gather-facts.yml",
+        "libssl-dev.yml",
+        "pkg-config.yml",
         "rust-analyzer.yml",
         "rustup.yml",
         "setup-cargo.yml",
@@ -5106,6 +5133,7 @@ test_suite(
         ":buildozer_syntax_test",
         ":cargo-add_syntax_test",
         ":cargo-install-update_syntax_test",
+        ":cargo-nextest_syntax_test",
         ":cargo-outdated_syntax_test",
         ":cargo_syntax_test",
         ":check-jsonschema_syntax_test",
