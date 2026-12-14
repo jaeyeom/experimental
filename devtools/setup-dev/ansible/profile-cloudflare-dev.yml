@@ -9,6 +9,7 @@
 - import_playbook: turbo.yml
 - import_playbook: oxlint.yml
 - import_playbook: oxfmt.yml
+- import_playbook: cf.yml
 - import_playbook: wrangler.yml
 - import_playbook: setup-wrangler.yml
 - import_playbook: setup-vibe-coding.yml

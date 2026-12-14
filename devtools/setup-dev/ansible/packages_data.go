@@ -347,6 +347,17 @@ var platformSpecificTools = []PlatformSpecificTool{
 		Imports: nil,
 	},
 	{
+		// cf is Cloudflare's unified CLI (also exposes the `cloudflare` alias).
+		// Installed via npm/nvm rather than Homebrew, where `cf` is Cloud Foundry.
+		command: "cf",
+		platforms: map[PlatformName]InstallMethod{
+			PlatformDarwin:     NpmInstallMethod{Name: "cf"},
+			PlatformDebianLike: NvmInstallMethod{Name: "cf"},
+			PlatformTermux:     NpmInstallMethod{Name: "cf"},
+		},
+		Imports: nil,
+	},
+	{
 		command: "check-jsonschema",
 		platforms: map[PlatformName]InstallMethod{
 			PlatformDarwin:     BrewInstallMethod{Name: "check-jsonschema"},

@@ -948,6 +948,27 @@ sh_test(
 )
 
 sh_test(
+    name = "cf_syntax_test",
+    srcs = ["test_ansible_syntax.sh"],
+    args = ["cf.yml"],
+    data = [
+        "cf.yml",
+        "curl.yml",
+        "gather-facts.yml",
+        "npm.yml",
+        "nvm.yml",
+        "setup-npm.yml",
+        "setup-nvm.yml",
+        "setup-shell-profile.yml",
+        "tasks/github-release-info.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
     name = "check-jsonschema_syntax_test",
     srcs = ["test_ansible_syntax.sh"],
     args = ["check-jsonschema.yml"],
@@ -2713,6 +2734,7 @@ sh_test(
         "aside.yml",
         "cargo.yml",
         "cargo-install-update.yml",
+        "cf.yml",
         "claude.yml",
         "claudelytics.yml",
         "cleanup-repo.yml",
@@ -5136,6 +5158,7 @@ test_suite(
         ":cargo-nextest_syntax_test",
         ":cargo-outdated_syntax_test",
         ":cargo_syntax_test",
+        ":cf_syntax_test",
         ":check-jsonschema_syntax_test",
         ":checkstyle_syntax_test",
         ":circleci_syntax_test",

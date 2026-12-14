@@ -601,6 +601,34 @@ func TestGrokTermuxWrapper(t *testing.T) {
 	}
 }
 
+func TestCfCLI(t *testing.T) {
+	tool := findPlatformSpecificTool(t, "cf")
+	for _, platform := range []PlatformName{PlatformDarwin, PlatformTermux} {
+		method, ok := tool.platforms[platform].(NpmInstallMethod)
+		if !ok {
+			t.Errorf("cf %s method = %T, want NpmInstallMethod", platform, tool.platforms[platform])
+			continue
+		}
+		if method.Name != "cf" {
+			t.Errorf("cf %s Name = %q, want %q", platform, method.Name, "cf")
+		}
+	}
+	debianMethod, ok := tool.platforms[PlatformDebianLike].(NvmInstallMethod)
+	if !ok {
+		t.Fatalf("cf %s method = %T, want NvmInstallMethod", PlatformDebianLike, tool.platforms[PlatformDebianLike])
+	}
+	if debianMethod.Name != "cf" {
+		t.Errorf("cf %s Name = %q, want %q", PlatformDebianLike, debianMethod.Name, "cf")
+	}
+	wantImports := []Import{
+		{Playbook: "setup-npm", When: "(" + WhenDarwin + ") or (" + WhenTermux + ")"},
+		{Playbook: "setup-nvm", When: WhenDebianLike},
+	}
+	if got := tool.GetAllImports(); !reflect.DeepEqual(got, wantImports) {
+		t.Errorf("cf GetAllImports() = %s, want %s", formatImports(got), formatImports(wantImports))
+	}
+}
+
 func TestAgyCLI(t *testing.T) {
 	tool := findPlatformSpecificTool(t, "agy")
 	method, ok := tool.platforms[PlatformAll].(ShellInstallMethod)

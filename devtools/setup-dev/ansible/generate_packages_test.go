@@ -401,6 +401,24 @@ func TestJSProfilesDefaultToOxlintOxfmt(t *testing.T) {
 	}
 }
 
+func TestCloudflareProfileImportsCfAndWrangler(t *testing.T) {
+	chdirAnsiblePlaybookDir(t)
+
+	imports, err := getPlaybookImports("profile-cloudflare-dev")
+	if err != nil {
+		t.Fatalf("getPlaybookImports: %v", err)
+	}
+	got := make(map[string]bool, len(imports))
+	for _, imp := range imports {
+		got[imp] = true
+	}
+	for _, want := range []string{"cf", "wrangler", "setup-wrangler"} {
+		if !got[want] {
+			t.Errorf("profile-cloudflare-dev.yml missing import %s.yml; got %v", want, imports)
+		}
+	}
+}
+
 func TestCICDIncludesAllJSLintFormatTools(t *testing.T) {
 	chdirAnsiblePlaybookDir(t)
 
