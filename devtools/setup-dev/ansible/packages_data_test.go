@@ -1065,15 +1065,20 @@ func TestEmacsDarwinApplicationsAlias(t *testing.T) {
 	for _, want := range []string{
 		"brew --prefix emacs-plus",
 		"EMACS_APP_LINK_DIR:-/Applications",
-		"make alias file to posix file",
-		"POSIX path of ((original item of (POSIX file",
-		"as alias)) as alias",
-		`with properties {name:\"Emacs.app\"}`,
+		"osascript -l JavaScript",
+		"bookmarkDataWithContentsOfURLError",
+		"URLByResolvingBookmarkDataOptionsRelativeToURLBookmarkDataIsStaleError",
+		"NSURLBookmarkResolutionWithoutUI",
+		"NSURLBookmarkCreationSuitableForBookmarkFile",
+		"writeBookmarkDataToURLOptionsError",
 		`ln -s "$src" "$dest"`,
 	} {
 		if !strings.Contains(scriptText, want) {
 			t.Errorf("emacs_app_link.sh missing %q", want)
 		}
+	}
+	if strings.Contains(scriptText, "tell application") {
+		t.Error("emacs_app_link.sh must not send AppleEvents to GUI applications like Finder")
 	}
 	if strings.Contains(scriptText, "emacs-plus@") || strings.Contains(suffix, "emacs-plus@") {
 		t.Error("emacs link must not hardcode an emacs-plus version")
@@ -1133,7 +1138,7 @@ func TestEmacsAppLinkScript(t *testing.T) {
 	}
 	dest := filepath.Join(destDir, "Emacs.app")
 
-	t.Run("creates finder alias", func(t *testing.T) {
+	t.Run("creates macos alias", func(t *testing.T) {
 		if err := os.RemoveAll(dest); err != nil {
 			t.Fatal(err)
 		}
@@ -1149,17 +1154,28 @@ func TestEmacsAppLinkScript(t *testing.T) {
 			t.Fatal(err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			t.Fatal("Finder alias path is a symlink")
+			t.Fatal("alias path is a symlink")
 		}
-		if !osascriptLogContains(t, log, "make alias file") {
-			t.Fatal("osascript was not asked to make an alias")
+		if !osascriptLogContains(t, log, "writeBookmarkDataToURLOptionsError") {
+			t.Fatal("osascript was not asked to create a bookmark alias")
+		}
+		// Running again against the real alias must report unchanged without recreating it.
+		log2 := filepath.Join(t.TempDir(), "osascript2.log")
+		stdout, code = runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: prefix, destDir: destDir, log: log2,
+		})
+		if code != 0 || stdout != "unchanged" {
+			t.Fatalf("second run: code=%d stdout=%q, want unchanged", code, stdout)
+		}
+		if osascriptLogContains(t, log2, "writeBookmarkDataToURLOptionsError") {
+			t.Fatal("recreated alias that already pointed at the prefix")
 		}
 		if err := os.Remove(dest); err != nil {
 			t.Fatal(err)
 		}
 	})
 
-	t.Run("symlink fallback when finder fails", func(t *testing.T) {
+	t.Run("symlink fallback when osascript fails", func(t *testing.T) {
 		if err := os.RemoveAll(dest); err != nil {
 			t.Fatal(err)
 		}
@@ -1195,7 +1211,7 @@ func TestEmacsAppLinkScript(t *testing.T) {
 		if code != 0 || stdout != "unchanged" {
 			t.Fatalf("code=%d stdout=%q, want unchanged", code, stdout)
 		}
-		if osascriptLogContains(t, log, "make alias file") {
+		if osascriptLogContains(t, log, "writeBookmarkDataToURLOptionsError") {
 			t.Fatal("replaced a symlink that already points at the prefix")
 		}
 		if err := os.Remove(dest); err != nil {
@@ -1219,14 +1235,97 @@ func TestEmacsAppLinkScript(t *testing.T) {
 		if err := os.Symlink(cellar, linkedSrc); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(dest, []byte("alias"), 0o600); err != nil {
+		// Create a real alias pointing to linkedSrc (which resolves to cellar).
+		stdout, code := runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: linkedPrefix, destDir: destDir,
+		})
+		if code != 0 || stdout != "created" {
+			t.Fatalf("create: code=%d stdout=%q, want created", code, stdout)
+		}
+		if info, err := os.Lstat(dest); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected macOS alias file, got err=%v mode=%v", err, info.Mode())
+		}
+		// Re-run against linkedPrefix; alias resolves to cellar, stat -L matches linkedSrc.
+		log := filepath.Join(t.TempDir(), "osascript.log")
+		stdout, code = runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: linkedPrefix, destDir: destDir, log: log,
+		})
+		if code != 0 || stdout != "unchanged" {
+			t.Fatalf("recheck: code=%d stdout=%q, want unchanged", code, stdout)
+		}
+		if osascriptLogContains(t, log, "writeBookmarkDataToURLOptionsError") {
+			t.Fatal("recreated alias that resolved to the same Cellar bundle")
+		}
+		if err := os.Remove(dest); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("replaces stale alias pointing to an older bundle", func(t *testing.T) {
+		if err := os.RemoveAll(dest); err != nil {
+			t.Fatal(err)
+		}
+		oldPrefix := filepath.Join(root, "opt", "emacs-plus-old")
+		if err := os.MkdirAll(filepath.Join(oldPrefix, "Emacs.app"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		stdout, code := runEmacsAppLink(t, emacsAppLinkEnv{
-			mode: "alias", brewPrefix: linkedPrefix, destDir: destDir, aliasTarget: cellar + "/",
+			mode: "alias", brewPrefix: oldPrefix, destDir: destDir,
+		})
+		if code != 0 || stdout != "created" {
+			t.Fatalf("create old: code=%d stdout=%q, want created", code, stdout)
+		}
+		if info, err := os.Lstat(dest); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected macOS alias file, got err=%v mode=%v", err, info.Mode())
+		}
+		stdout, code = runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: prefix, destDir: destDir,
+		})
+		if code != 0 || stdout != "created" {
+			t.Fatalf("replace stale: code=%d stdout=%q, want created", code, stdout)
+		}
+		stdout, code = runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: prefix, destDir: destDir,
 		})
 		if code != 0 || stdout != "unchanged" {
-			t.Fatalf("code=%d stdout=%q, want unchanged", code, stdout)
+			t.Fatalf("after replace: code=%d stdout=%q, want unchanged", code, stdout)
+		}
+		if err := os.Remove(dest); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("replaces broken alias whose old target was removed", func(t *testing.T) {
+		if err := os.RemoveAll(dest); err != nil {
+			t.Fatal(err)
+		}
+		gonePrefix := filepath.Join(root, "opt", "emacs-plus-gone")
+		if err := os.MkdirAll(filepath.Join(gonePrefix, "Emacs.app"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stdout, code := runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: gonePrefix, destDir: destDir,
+		})
+		if code != 0 || stdout != "created" {
+			t.Fatalf("create gone: code=%d stdout=%q, want created", code, stdout)
+		}
+		if info, err := os.Lstat(dest); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected macOS alias file, got err=%v mode=%v", err, info.Mode())
+		}
+		if err := os.RemoveAll(gonePrefix); err != nil {
+			t.Fatal(err)
+		}
+		stdout, code = runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: prefix, destDir: destDir,
+		})
+		if code != 0 || stdout != "created" {
+			t.Fatalf("replace broken: code=%d stdout=%q, want created", code, stdout)
+		}
+		stdout, code = runEmacsAppLink(t, emacsAppLinkEnv{
+			mode: "alias", brewPrefix: prefix, destDir: destDir,
+		})
+		if code != 0 || stdout != "unchanged" {
+			t.Fatalf("after replace: code=%d stdout=%q, want unchanged", code, stdout)
 		}
 		if err := os.Remove(dest); err != nil {
 			t.Fatal(err)
@@ -1330,7 +1429,7 @@ func TestEmacsAppLinkScript(t *testing.T) {
 		}
 	})
 
-	t.Run("admin mode creates a symlink without finder", func(t *testing.T) {
+	t.Run("admin mode creates a symlink without osascript", func(t *testing.T) {
 		if err := os.RemoveAll(dest); err != nil {
 			t.Fatal(err)
 		}
@@ -1348,7 +1447,7 @@ func TestEmacsAppLinkScript(t *testing.T) {
 		if got != src {
 			t.Errorf("symlink = %q, want %q", got, src)
 		}
-		if osascriptLogContains(t, log, "make alias file") {
+		if osascriptLogContains(t, log, "writeBookmarkDataToURLOptionsError") {
 			t.Fatal("admin symlink mode called osascript")
 		}
 		if err := os.Remove(dest); err != nil {
@@ -1358,13 +1457,12 @@ func TestEmacsAppLinkScript(t *testing.T) {
 }
 
 type emacsAppLinkEnv struct {
-	mode        string
-	brewPrefix  string
-	destDir     string
-	log         string
-	aliasTarget string
-	createFail  bool
-	failPrefix  bool
+	mode       string
+	brewPrefix string
+	destDir    string
+	log        string
+	createFail bool
+	failPrefix bool
 }
 
 func runEmacsAppLink(t *testing.T, env emacsAppLinkEnv) (string, int) {
@@ -1395,22 +1493,10 @@ func runEmacsAppLink(t *testing.T, env emacsAppLinkEnv) (string, int) {
 	}
 	osascript := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$*\" >> \"$OSASCRIPT_LOG\"\n" +
-		"script=$2\n" +
-		"case \"$script\" in\n" +
-		"  *\"make alias file\"*)\n" +
-		"    if [ \"$OSASCRIPT_CREATE_FAIL\" = 1 ]; then exit 1; fi\n" +
-		"    : > \"$LINK_DEST/Emacs.app\"\n" +
-		"    exit 0\n" +
-		"    ;;\n" +
-		"  *\"original item\"*)\n" +
-		"    if [ -n \"${OSASCRIPT_TARGET:-}\" ]; then\n" +
-		"      printf '%s\\n' \"$OSASCRIPT_TARGET\"\n" +
-		"      exit 0\n" +
-		"    fi\n" +
-		"    exit 1\n" +
-		"    ;;\n" +
-		"esac\n" +
-		"exit 1\n"
+		"if [ \"$OSASCRIPT_CREATE_FAIL\" = 1 ]; then\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"exec /usr/bin/osascript \"$@\"\n"
 	writeExecutable(t, filepath.Join(bin, "osascript"), osascript)
 	if env.log == "" {
 		env.log = filepath.Join(work, "osascript.log")
@@ -1424,9 +1510,7 @@ func runEmacsAppLink(t *testing.T, env emacsAppLinkEnv) (string, int) {
 		"PATH=" + bin + ":/bin:/usr/bin",
 		"EMACS_APP_LINK_DIR=" + env.destDir,
 		"BREW_PREFIX=" + env.brewPrefix,
-		"LINK_DEST=" + env.destDir,
 		"OSASCRIPT_LOG=" + env.log,
-		"OSASCRIPT_TARGET=" + env.aliasTarget,
 		"OSASCRIPT_CREATE_FAIL=" + createFail,
 		"BREW_FAIL=" + brewFail,
 		"HOME=" + work,

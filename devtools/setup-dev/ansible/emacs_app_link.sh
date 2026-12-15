@@ -1,10 +1,11 @@
 #!/bin/sh
 # Point /Applications/Emacs.app at $(brew --prefix emacs-plus)/Emacs.app.
 #
-# The default creates a Finder alias, then a symlink if Finder cannot.
-# Pass "symlink" to skip Finder. Prints "unchanged" or "created".
+# The default creates a macOS alias via Foundation NSURL (no Finder IPC),
+# then falls back to a symlink if alias creation fails.
+# Pass "symlink" to skip alias creation. Prints "unchanged" or "created".
 # Exit 2 means the destination directory is not writable. A real
-# Emacs.app bundle is left in place.
+# Emacs.app bundle or non-alias file is left in place.
 #
 # EMACS_APP_LINK_DIR overrides /Applications in tests.
 set -eu
@@ -33,9 +34,48 @@ same_app() {
     [ "$(stat -L -f '%d:%i' "$candidate")" = "$(stat -L -f '%d:%i' "$src")" ]
 }
 
-# Print the path dest points at. Empty means dest is absent, or symlink
-# mode will replace a non-directory. Exit 1 for a real bundle or a file
-# that is not a Finder alias.
+# Resolve a macOS alias file via Foundation NSURL bookmark APIs without
+# sending AppleEvents to Finder (which can block on Automation prompts or
+# time out in headless/SSH sessions).
+resolve_alias() {
+    # shellcheck disable=SC2016 # $() is JXA Objective-C nil, not shell expansion.
+    osascript -l JavaScript -e '
+ObjC.import("Foundation");
+function run(argv) {
+    var u = $.NSURL.fileURLWithPath(argv[0]);
+    var err = Ref();
+    var data = $.NSURL.bookmarkDataWithContentsOfURLError(u, err);
+    if (!data || data.isNil()) { return "NOT_ALIAS"; }
+    var stale = Ref();
+    var opts = $.NSURLBookmarkResolutionWithoutUI | $.NSURLBookmarkResolutionWithoutMounting;
+    var res = $.NSURL.URLByResolvingBookmarkDataOptionsRelativeToURLBookmarkDataIsStaleError(data, opts, $(), stale, err);
+    if (!res || res.isNil()) { return "BROKEN_ALIAS"; }
+    return "ALIAS:" + ObjC.unwrap(res.path);
+}
+' -- "$1" 2>/dev/null
+}
+
+# Create a macOS alias file at $2 pointing to $1 via Foundation NSURL
+# bookmark APIs without invoking Finder.
+create_alias() {
+    # shellcheck disable=SC2016 # $() is JXA Objective-C nil, not shell expansion.
+    osascript -l JavaScript -e '
+ObjC.import("Foundation");
+function run(argv) {
+    var src = $.NSURL.fileURLWithPath(argv[0]);
+    var dst = $.NSURL.fileURLWithPath(argv[1]);
+    var err = Ref();
+    var data = src.bookmarkDataWithOptionsIncludingResourceValuesForKeysRelativeToURLError($.NSURLBookmarkCreationSuitableForBookmarkFile, $(), $(), err);
+    if (!data || data.isNil()) { throw new Error("bookmarkData failed"); }
+    var ok = $.NSURL.writeBookmarkDataToURLOptionsError(data, dst, 0, err);
+    if (!ok) { throw new Error("writeBookmarkData failed"); }
+}
+' -- "$1" "$2" >/dev/null 2>&1
+}
+
+# Print the path dest points at. Empty means dest is absent, a broken alias
+# to be replaced, or symlink mode will replace a non-directory. Exit 1 for a
+# real bundle or a file that is not a macOS alias.
 link_target() {
     if [ -L "$dest" ]; then
         got=$(readlink "$dest" || true)
@@ -53,14 +93,20 @@ link_target() {
     if [ ! -e "$dest" ] || [ "$mode" = "symlink" ]; then
         return 0
     fi
-    # Finder returns an application file for Emacs.app. POSIX path of that
-    # file fails, so cast the original item back to an alias first.
-    got=$(osascript -e "tell application \"Finder\" to POSIX path of ((original item of (POSIX file \"${dest}\" as alias)) as alias)" 2>/dev/null || true)
-    if [ -z "$got" ]; then
-        printf '%s\n' "${dest} exists and is not a Finder alias to ${src}" >&2
-        return 1
-    fi
-    printf '%s\n' "$got"
+    got=$(resolve_alias "$dest" || true)
+    case "$got" in
+        ALIAS:*)
+            printf '%s\n' "${got#ALIAS:}"
+            return 0
+            ;;
+        BROKEN_ALIAS)
+            return 0
+            ;;
+        *)
+            printf '%s\n' "${dest} exists and is not a Finder alias to ${src}" >&2
+            return 1
+            ;;
+    esac
 }
 
 if ! target=$(link_target); then
@@ -75,7 +121,7 @@ if [ ! -w "$dest_dir" ]; then
 fi
 rm -f "$dest"
 
-if [ "$mode" != "symlink" ] && osascript -e "tell application \"Finder\" to make alias file to posix file \"${src}\" at posix file \"${dest_dir}\" with properties {name:\"Emacs.app\"}" >/dev/null 2>&1; then
+if [ "$mode" != "symlink" ] && create_alias "$src" "$dest"; then
     printf '%s\n' created
     exit 0
 fi
