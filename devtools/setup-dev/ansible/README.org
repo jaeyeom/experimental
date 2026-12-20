@@ -198,6 +198,14 @@ task times out. When ~sudo.ws~ is on ~PATH~, ~ensure.sh~ sets
 ~ANSIBLE_BECOME_EXE~ to that classic sudo. A value you already
 exported is left unchanged.
 
+On macOS, Homebrew casks with ~.pkg~ installers (such as ~mactex~ in
+~tlmgr.yml~ / ~setup-kotex.yml~) invoke ~sudo~, which fails without a
+controlling terminal inside Ansible. When a selected playbook needs
+cask sudo and is not in check mode, ~ensure.sh~ prompts once, verifies
+the password with ~sudo -k -A true~, and exports a temporary
+~SUDO_ASKPASS~ helper that is deleted on exit. Existing ~SUDO_ASKPASS~,
+~ansible_become_password~, or ~NOPASSWD~ skips the prompt.
+
 ** Ansible version requirement
 
 Playbooks use ~ansible.builtin.deb822_repository~ (ansible-core 2.15

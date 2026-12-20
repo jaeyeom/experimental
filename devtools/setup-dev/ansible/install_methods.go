@@ -137,6 +137,11 @@ type BrewCaskInstallMethod struct {
 	// `command -v <command>`. Set this when a drag-install leaves an .app
 	// bundle that is not on PATH.
 	CheckCommand string
+	// Sudo marks a cask whose installer (such as a .pkg) invokes sudo.
+	// When true, renders sudo_password so callers passing
+	// ansible_become_password work directly, and lets ensure.sh detect that
+	// a macOS SUDO_ASKPASS helper is needed.
+	Sudo bool
 }
 
 func (b BrewCaskInstallMethod) GetMethodType() string {
@@ -159,7 +164,7 @@ func (b BrewCaskInstallMethod) checkCommand(command string) string {
 }
 
 func (b BrewCaskInstallMethod) RenderInstallTask(command string) string {
-	return `      block:
+	task := `      block:
         - name: Check if ` + command + ` is installed
           shell: ` + b.checkCommand(command) + `
           changed_when: False
@@ -168,6 +173,11 @@ func (b BrewCaskInstallMethod) RenderInstallTask(command string) string {
           community.general.homebrew_cask:
             name: ` + b.Name + `
             state: present`
+	if b.Sudo {
+		task += `
+            sudo_password: "{{ ansible_become_password | default(omit, true) }}"`
+	}
+	return task
 }
 
 func (b BrewCaskInstallMethod) RenderBlockInstallTask(command string) string {

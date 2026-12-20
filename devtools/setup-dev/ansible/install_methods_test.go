@@ -201,6 +201,7 @@ func TestBrewCaskInstallMethod(t *testing.T) {
 		"Install code on MacOS via cask",
 		"shell: command -v code",
 	})
+	assertNotContains(t, got, []string{"sudo_password:"})
 	block := method.RenderBlockInstallTask("code")
 	assertContains(t, block, []string{"name: visual-studio-code"})
 
@@ -214,6 +215,17 @@ func TestBrewCaskInstallMethod(t *testing.T) {
 		"name: ghostty",
 	})
 	assertNotContains(t, customTask, []string{"command -v ghostty"})
+
+	sudoCask := BrewCaskInstallMethod{
+		Name: "mactex",
+		Sudo: true,
+	}
+	sudoTask := sudoCask.RenderInstallTask("tlmgr")
+	assertContains(t, sudoTask, []string{
+		"community.general.homebrew_cask:",
+		"name: mactex",
+		`sudo_password: "{{ ansible_become_password | default(omit, true) }}"`,
+	})
 }
 
 func TestTermuxPkgInstallMethod(t *testing.T) {

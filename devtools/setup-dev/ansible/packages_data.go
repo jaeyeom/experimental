@@ -99,7 +99,6 @@ var packages = []PackageData{
 	{command: "shellcheck"},
 	{command: "ssh", debianPkgName: "openssh-client", termuxPkgName: "openssh", brewPkgName: "openssh"},
 	{command: "sshpass"},
-	{command: "tlmgr", debianPkgName: "texlive-lang-korean", termuxPkgName: "texlive-installer", brewPkgName: "mactex"},
 	{command: "tmux"},
 	{command: "udocker"},
 	{command: "unzip"},
@@ -1101,6 +1100,21 @@ curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix 
 			{Playbook: "curl", When: WhenNotTermux},
 			{Playbook: "unzip", When: WhenNotTermux},
 			{Playbook: "setup-user-bin-directory", When: WhenNotTermux},
+		},
+	},
+	{
+		// mactex is a Homebrew cask whose .pkg installer requires sudo and
+		// installs tlmgr under /Library/TeX/texbin (added to PATH via
+		// /etc/paths.d/TeX on new login shells).
+		command: "tlmgr",
+		platforms: map[PlatformName]InstallMethod{
+			PlatformDarwin: BrewCaskInstallMethod{
+				Name:         "mactex",
+				CheckCommand: `command -v tlmgr || test -x /Library/TeX/texbin/tlmgr`,
+				Sudo:         true,
+			},
+			PlatformDebianLike: PackageInstallMethod{Name: "texlive-lang-korean"},
+			PlatformTermux:     TermuxPkgInstallMethod{Name: "texlive-installer"},
 		},
 	},
 	{

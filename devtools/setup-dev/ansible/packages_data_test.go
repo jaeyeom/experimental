@@ -752,6 +752,53 @@ func TestGhosttyCaskSkipsExistingApp(t *testing.T) {
 	}
 }
 
+func TestTlmgrUsesMactexCaskWithSudo(t *testing.T) {
+	for _, pkg := range packages {
+		if pkg.command == "tlmgr" {
+			t.Fatal("tlmgr must be in platformSpecificTools, not packages")
+		}
+	}
+	tool := findPlatformSpecificTool(t, "tlmgr")
+
+	darwin, ok := tool.platforms[PlatformDarwin].(BrewCaskInstallMethod)
+	if !ok {
+		t.Fatalf("tlmgr darwin method = %T, want BrewCaskInstallMethod", tool.platforms[PlatformDarwin])
+	}
+	if darwin.Name != "mactex" {
+		t.Errorf("tlmgr darwin cask name = %q, want mactex", darwin.Name)
+	}
+	if !darwin.Sudo {
+		t.Error("tlmgr darwin cask must set Sudo: true")
+	}
+	for _, probe := range []string{"command -v tlmgr", "/Library/TeX/texbin/tlmgr"} {
+		if !strings.Contains(darwin.CheckCommand, probe) {
+			t.Errorf("tlmgr CheckCommand = %q, want it to include %q", darwin.CheckCommand, probe)
+		}
+	}
+	task := darwin.RenderInstallTask("tlmgr")
+	for _, want := range []string{
+		"community.general.homebrew_cask:",
+		"name: mactex",
+		`sudo_password: "{{ ansible_become_password | default(omit, true) }}"`,
+	} {
+		if !strings.Contains(task, want) {
+			t.Errorf("tlmgr darwin task missing %q, got:\n%s", want, task)
+		}
+	}
+	if strings.Contains(task, "community.general.homebrew:") {
+		t.Errorf("tlmgr darwin task must not use community.general.homebrew, got:\n%s", task)
+	}
+
+	debian, ok := tool.platforms[PlatformDebianLike].(PackageInstallMethod)
+	if !ok || debian.Name != "texlive-lang-korean" {
+		t.Errorf("tlmgr debian method = %#v, want PackageInstallMethod{Name: texlive-lang-korean}", tool.platforms[PlatformDebianLike])
+	}
+	termux, ok := tool.platforms[PlatformTermux].(TermuxPkgInstallMethod)
+	if !ok || termux.Name != "texlive-installer" {
+		t.Errorf("tlmgr termux method = %#v, want TermuxPkgInstallMethod{Name: texlive-installer}", tool.platforms[PlatformTermux])
+	}
+}
+
 func TestLibatomic1Package(t *testing.T) {
 	var pkg PackageData
 	found := false

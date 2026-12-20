@@ -12,8 +12,20 @@ mkdir -p "$LOG_DIR"
 . "$(dirname "$0")/session_id.sh"
 SESSION_ID=$(session_id)
 
+cleanup_darwin_askpass() {
+    if [ -n "${ANSIBLE_DARWIN_ASKPASS_STTY:-}" ]; then
+        stty "$ANSIBLE_DARWIN_ASKPASS_STTY" 2>/dev/null || stty echo 2>/dev/null || true
+        ANSIBLE_DARWIN_ASKPASS_STTY=""
+    fi
+    if [ -n "${ANSIBLE_DARWIN_ASKPASS_DIR:-}" ]; then
+        rm -rf "$ANSIBLE_DARWIN_ASKPASS_DIR"
+        ANSIBLE_DARWIN_ASKPASS_DIR=""
+    fi
+}
+
 finish() {
     exit_code=$?
+    cleanup_darwin_askpass
     finish_reason="Success"
     if [ "$exit_code" -ne 0 ]; then
         finish_reason="Failure (Exit Code: $exit_code)"
@@ -27,6 +39,8 @@ finish() {
     } >>"$LOG_FILE"
 }
 trap 'finish' EXIT
+trap 'cleanup_darwin_askpass; exit 130' INT
+trap 'cleanup_darwin_askpass; exit 143' TERM
 
 {
     echo "---"
@@ -849,6 +863,43 @@ if [ -z "$TERMUX_VERSION" ] && [ "$OS" != "Darwin" ]; then
         echo "A terminal sudo ticket (from 'sudo true') is not reused by Ansible." >&2
         echo "Re-run from a terminal, pass -K, or configure passwordless sudo." >&2
         exit 1
+    fi
+elif [ "$OS" = "Darwin" ]; then
+    # Homebrew casks with .pkg installers (e.g. mactex) invoke sudo, which
+    # cannot prompt without a controlling terminal inside Ansible. When a
+    # collected playbook needs cask sudo and we are not in check mode, set up
+    # a temporary SUDO_ASKPASS helper so Homebrew invokes `sudo -A`.
+    # shellcheck disable=SC2086  # Intentional word splitting — flags never contain spaces
+    if ! ansible_flags_check_mode $flags; then
+        _darwin_pbs=$(collect_playbooks "$@")
+        # shellcheck disable=SC2086  # Intentional word splitting — playbook paths have no spaces
+        if ansible_playbooks_need_darwin_sudo $_darwin_pbs; then
+            _da_already=0
+            # shellcheck disable=SC2154  # ansible_args is set by ensure_parse_args
+            if ansible_darwin_has_sudo_auth "$ansible_args"; then
+                _da_already=1
+            fi
+            _da_pwless=0
+            if ansible_sudo_passwordless; then
+                _da_pwless=1
+            fi
+            _da_interactive=0
+            if [ -t 0 ]; then
+                _da_interactive=1
+            fi
+            if _da_action=$(ansible_darwin_askpass_action "$_da_interactive" "$_da_already" "$_da_pwless"); then
+                if [ "$_da_action" = "prompt" ]; then
+                    echo "Homebrew cask installation requires sudo, and Ansible runs without a terminal."
+                    echo "Enter your sudo password once; it will be passed to brew via a temporary SUDO_ASKPASS helper."
+                    ansible_prompt_darwin_sudo_askpass || exit 1
+                fi
+            else
+                echo "Error: macOS Homebrew cask installation requires sudo." >&2
+                echo "Ansible runs without a controlling terminal, so brew cannot prompt for a password." >&2
+                echo "Re-run from a terminal, set SUDO_ASKPASS, pass -e ansible_become_password=..., or configure NOPASSWD." >&2
+                exit 1
+            fi
+        fi
     fi
 fi
 
