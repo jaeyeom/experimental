@@ -49,6 +49,7 @@ type OwnPostLinker interface {
 
 // Processor stores and notifies Slack messages. Self is the token owner's
 // user id from auth.test, and TeamURL its workspace URL for permalinks.
+// GetConfig, when set, supplies the live config snapshot on each message.
 // AfterFunc schedules delayed work such as the unowned grace check; nil
 // means time.AfterFunc. Logger reports errors from that work; nil means
 // slog.Default. OwnPosts, when set, links self-authored posts to pending
@@ -58,11 +59,19 @@ type Processor struct {
 	Notifier  notifier
 	OwnPosts  OwnPostLinker
 	Config    Config
+	GetConfig func() Config
 	Self      string
 	TeamURL   string
 	Now       func() time.Time
 	AfterFunc func(d time.Duration, f func())
 	Logger    *slog.Logger
+}
+
+func (p *Processor) config() Config {
+	if p.GetConfig != nil {
+		return p.GetConfig()
+	}
+	return p.Config
 }
 
 // msgState is what the store knows about a message before it is handled.
@@ -190,6 +199,7 @@ func (p *Processor) seenChannel(id string) error {
 // same (channel, ts) handled again is a no-op.
 func (p *Processor) HandleMessage(ctx context.Context, m Message) error {
 	now := p.Now()
+	cfg := p.config()
 	if err := p.touchChannel(m.Channel, now); err != nil {
 		return err
 	}
@@ -197,8 +207,8 @@ func (p *Processor) HandleMessage(ctx context.Context, m Message) error {
 	if err != nil {
 		return err
 	}
-	d := classify(m, st, p.Self, p.Config, now)
-	if p.Config.ignoresInboundChannel(m.Channel) {
+	d := classify(m, st, p.Self, cfg, now)
+	if cfg.ignoresInboundChannel(m.Channel) {
 		// Drop the message before it is stored or notified. Log a count
 		// only when it would have been kept, and never the text.
 		if d.act != actDrop || len(d.subs) > 0 {
@@ -212,21 +222,21 @@ func (p *Processor) HandleMessage(ctx context.Context, m Message) error {
 			return fmt.Errorf("link own post %s/%s: %w", m.Channel, m.TS, err)
 		}
 		if matched {
-			return p.notifySubs(ctx, m, d.subs, "")
+			return p.notifySubs(ctx, cfg, m, d.subs, "")
 		}
 	}
-	notified, err := p.apply(ctx, m, d, now)
+	notified, err := p.apply(ctx, cfg, m, d, now)
 	if err != nil {
 		return err
 	}
-	return p.notifySubs(ctx, m, d.subs, notified)
+	return p.notifySubs(ctx, cfg, m, d.subs, notified)
 }
 
 // apply carries out d.act and returns the target it notified, if any.
-func (p *Processor) apply(ctx context.Context, m Message, d decision, now time.Time) (string, error) {
+func (p *Processor) apply(ctx context.Context, cfg Config, m Message, d decision, now time.Time) (string, error) {
 	switch d.act {
 	case actReply, actReopen:
-		return p.storeReply(ctx, m, d, now)
+		return p.storeReply(ctx, cfg, m, d, now)
 	case actFooter:
 		u := WatchUpdate{Source: ptr(SourceFooter)}
 		if !m.threaded() && m.User != "" {
@@ -236,9 +246,9 @@ func (p *Processor) apply(ctx context.Context, m Message, d decision, now time.T
 		if err != nil || !created {
 			return "", err
 		}
-		return "", p.notifyUnownedAfterGrace(ctx, w.ID, m)
+		return "", p.notifyUnownedAfterGrace(ctx, cfg, w.ID, m)
 	case actInbound:
-		return p.storeInbound(ctx, m, d)
+		return p.storeInbound(ctx, cfg, m, d)
 	}
 	return "", nil
 }
@@ -246,7 +256,7 @@ func (p *Processor) apply(ctx context.Context, m Message, d decision, now time.T
 // notifyUnownedAfterGrace sends the unowned notification for footer
 // watch id once the unownedGrace period ends, unless an owner claimed it
 // meanwhile. A zero grace notifies at once.
-func (p *Processor) notifyUnownedAfterGrace(ctx context.Context, id int64, m Message) error {
+func (p *Processor) notifyUnownedAfterGrace(ctx context.Context, cfg Config, id int64, m Message) error {
 	check := func() error {
 		w, err := getWatch(p.Store.db, id)
 		if err != nil || w.State != StateUnowned {
@@ -254,7 +264,7 @@ func (p *Processor) notifyUnownedAfterGrace(ctx context.Context, id int64, m Mes
 		}
 		return p.notify(ctx, p.note(EventUnowned, w, m))
 	}
-	grace := p.Config.UnownedGrace.Duration
+	grace := cfg.UnownedGrace.Duration
 	if grace <= 0 {
 		return check()
 	}
@@ -284,15 +294,15 @@ func (p *Processor) logger() *slog.Logger {
 // not also delivered as a subscription, notifies inbound.target. The
 // notified flag is stored before the send so a restart cannot send it
 // twice. A watch reply is not inbound, so it is not notified here.
-func (p *Processor) storeInbound(ctx context.Context, m Message, d decision) (string, error) {
-	notify := len(d.subs) == 0 && p.Config.wantInboundNotify(d.kind, m.User)
+func (p *Processor) storeInbound(ctx context.Context, cfg Config, m Message, d decision) (string, error) {
+	notify := len(d.subs) == 0 && cfg.wantInboundNotify(d.kind, m.User)
 	if err := p.Store.addInbound(m, d.kind, notify); err != nil {
 		return "", err
 	}
 	if !notify {
 		return "", nil
 	}
-	note := p.inboundNote(m, d.kind)
+	note := p.inboundNote(cfg, m, d.kind)
 	id, err := p.Store.noticeID(m.Channel, m.TS)
 	if err != nil {
 		return "", err
@@ -301,23 +311,23 @@ func (p *Processor) storeInbound(ctx context.Context, m Message, d decision) (st
 	if err := p.notify(ctx, note); err != nil {
 		return "", err
 	}
-	return p.Config.Target(p.Config.Inbound.Target), nil
+	return cfg.Target(cfg.Inbound.Target), nil
 }
 
-func (p *Processor) inboundNote(m Message, kind string) Notification {
+func (p *Processor) inboundNote(cfg Config, m Message, kind string) Notification {
 	thread := ""
 	if m.threaded() {
 		thread = m.ThreadTS
 	}
 	link := permalink(p.TeamURL, m.Channel, m.TS, m.ThreadTS)
 	return Notification{
-		Event: EventInbound, Owner: p.Config.Inbound.Target, Channel: m.Channel,
+		Event: EventInbound, Owner: cfg.Inbound.Target, Channel: m.Channel,
 		ReplyTS: m.TS, ReplyLink: link, Author: m.User, Text: m.Text,
 		TS: m.TS, ThreadTS: thread, Permalink: link, Kind: kind,
 	}
 }
 
-func (p *Processor) storeReply(ctx context.Context, m Message, d decision, now time.Time) (string, error) {
+func (p *Processor) storeReply(ctx context.Context, cfg Config, m Message, d decision, now time.Time) (string, error) {
 	added, err := p.Store.AddReply(p.reply(m, d.watch.ID))
 	if err != nil || !added {
 		return "", err
@@ -337,9 +347,9 @@ func (p *Processor) storeReply(ctx context.Context, m Message, d decision, now t
 	if !d.notify {
 		return "", nil
 	}
-	target := p.Config.Target(d.watch.Owner)
+	target := cfg.Target(d.watch.Owner)
 	if d.watch.Owner == "" {
-		target = p.Config.Target(p.Config.FallbackTarget)
+		target = cfg.Target(cfg.FallbackTarget)
 	}
 	return target, p.notify(ctx, p.note(event, d.watch, m))
 }
@@ -353,7 +363,7 @@ func (p *Processor) reply(m Message, watchID int64) Reply {
 
 // notifySubs stores m as a channel message and notifies each subscriber
 // once per target. A target in notified already got m as a watch reply.
-func (p *Processor) notifySubs(ctx context.Context, m Message, subs []Sub, notified string) error {
+func (p *Processor) notifySubs(ctx context.Context, cfg Config, m Message, subs []Sub, notified string) error {
 	if len(subs) == 0 {
 		return nil
 	}
@@ -370,7 +380,7 @@ func (p *Processor) notifySubs(ctx context.Context, m Message, subs []Sub, notif
 		thread = m.TS
 	}
 	for _, s := range subs {
-		target := p.Config.Target(s.Owner)
+		target := cfg.Target(s.Owner)
 		if done[target] {
 			continue
 		}

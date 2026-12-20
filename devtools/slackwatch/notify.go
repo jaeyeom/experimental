@@ -87,14 +87,30 @@ type Notification struct {
 // Notifier runs the notify template for notifications and records every
 // attempt in the deliveries table.
 type Notifier struct {
-	Store  *Store
-	Config Config
-	Logger *slog.Logger
+	Store     *Store
+	Config    Config
+	GetConfig func() Config
+	Logger    *slog.Logger
 	// Names, when set, shows user names next to ids in the notice. Nil
-	// shows bare ids.
-	Names *Names
+	// shows bare ids. GetNames, when set, supplies the live resolver.
+	Names    *Names
+	GetNames func() *Names
 
 	wg sync.WaitGroup
+}
+
+func (n *Notifier) config() Config {
+	if n.GetConfig != nil {
+		return n.GetConfig()
+	}
+	return n.Config
+}
+
+func (n *Notifier) names() *Names {
+	if n.GetNames != nil {
+		return n.GetNames()
+	}
+	return n.Names
 }
 
 // Wait blocks until every asynchronous enrichment delivery is done.
@@ -108,33 +124,34 @@ func (n *Notifier) Wait() { n.wg.Wait() }
 // logged at error level and left as an undelivered row. The returned
 // error is a store failure or a cancelled context.
 func (n *Notifier) Notify(ctx context.Context, note Notification) error {
-	if inputs := n.Config.enrichInputs(note); len(inputs) > 0 {
+	cfg := n.config()
+	if inputs := cfg.enrichInputs(note); len(inputs) > 0 {
 		// Enrichment commands may be slow, so the notice is delivered
 		// from a goroutine. The command timeouts bound it.
 		n.wg.Add(1)
 		go func() {
 			defer n.wg.Done()
-			note.Enrichment = n.Config.runEnrich(ctx, inputs)
-			if err := n.notify(ctx, note); err != nil {
+			note.Enrichment = cfg.runEnrich(ctx, inputs)
+			if err := n.notify(ctx, cfg, note); err != nil {
 				n.Logger.Error("slackwatch notify failed", "event", note.Event, "error", err)
 			}
 		}()
 		return nil
 	}
-	return n.notify(ctx, note)
+	return n.notify(ctx, cfg, note)
 }
 
-func (n *Notifier) notify(ctx context.Context, note Notification) error {
+func (n *Notifier) notify(ctx context.Context, cfg Config, note Notification) error {
 	note = n.withNames(ctx, note)
 	if note.Owner == "" {
-		return n.deliverFallback(ctx, note, 1)
+		return n.deliverFallback(ctx, cfg, note, 1)
 	}
-	target := n.target(note.Owner)
-	if strings.TrimSpace(n.Config.NotifyTemplate) == "" {
+	target := cfg.Target(note.Owner)
+	if strings.TrimSpace(cfg.NotifyTemplate) == "" {
 		n.Logger.Error("slackwatch notify: notifyTemplate is not set", "event", note.Event, "watch", note.WatchID)
 		return n.record(note, target, 1, "", result{err: errors.New("notifyTemplate is not set")})
 	}
-	ok, err := n.deliver(ctx, note, target, 1)
+	ok, err := n.deliver(ctx, cfg, note, target, 1)
 	if err != nil || ok {
 		return err
 	}
@@ -145,11 +162,11 @@ func (n *Notifier) notify(ctx context.Context, note Notification) error {
 		}
 	}
 	note.Event = EventOrphaned
-	return n.deliverFallback(ctx, note, 2)
+	return n.deliverFallback(ctx, cfg, note, 2)
 }
 
-func (n *Notifier) deliverFallback(ctx context.Context, note Notification, attempt int) error {
-	if n.Config.FallbackTarget == "" {
+func (n *Notifier) deliverFallback(ctx context.Context, cfg Config, note Notification, attempt int) error {
+	if cfg.FallbackTarget == "" {
 		n.Logger.Error("slackwatch notification undelivered: no fallbackTarget",
 			"event", note.Event, "owner", note.Owner, "watch", note.WatchID, "reply", note.ReplyTS)
 		if note.Owner == "" {
@@ -157,7 +174,7 @@ func (n *Notifier) deliverFallback(ctx context.Context, note Notification, attem
 		}
 		return nil
 	}
-	ok, err := n.deliver(ctx, note, n.target(n.Config.FallbackTarget), attempt)
+	ok, err := n.deliver(ctx, cfg, note, cfg.Target(cfg.FallbackTarget), attempt)
 	if err == nil && !ok {
 		n.Logger.Error("slackwatch notification undelivered: fallback failed",
 			"event", note.Event, "owner", note.Owner, "watch", note.WatchID, "reply", note.ReplyTS)
@@ -167,7 +184,7 @@ func (n *Notifier) deliverFallback(ctx context.Context, note Notification, attem
 
 // deliver runs the liveness check and the notify command for one target
 // and records the attempt. It reports whether the note was delivered.
-func (n *Notifier) deliver(ctx context.Context, note Notification, target string, attempt int) (bool, error) {
+func (n *Notifier) deliver(ctx context.Context, cfg Config, note Notification, target string, attempt int) (bool, error) {
 	if note.ReplyTS != "" {
 		var done bool
 		if err := n.Store.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM deliveries
@@ -183,22 +200,22 @@ WHERE event = ? AND reply_ts = ? AND target = ? AND delivered = 1)`,
 	if err != nil {
 		return false, err
 	}
-	env := n.env(note, target, notifyID)
-	if strings.TrimSpace(n.Config.LivenessTemplate) != "" {
-		if res := n.run(ctx, n.Config.LivenessTemplate, env); res.err != nil {
+	env := envForNote(cfg, note, target, notifyID)
+	if strings.TrimSpace(cfg.LivenessTemplate) != "" {
+		if res := runTemplate(ctx, cfg.NotifyTimeout.Duration, cfg.LivenessTemplate, env); res.err != nil {
 			res.err = fmt.Errorf("liveness check: %w", res.err)
 			return false, n.record(note, target, attempt, notifyID, res)
 		}
 	}
-	return n.retryNotify(ctx, note, target, attempt, notifyID, env)
+	return n.retryNotify(ctx, cfg, note, target, attempt, notifyID, env)
 }
 
 // retryNotify runs the notify command once plus one attempt per delay.
 // Every attempt uses notifyID. A cancelled context stops the chain.
-func (n *Notifier) retryNotify(ctx context.Context, note Notification, target string, attempt int, notifyID string, env []string) (bool, error) {
-	delays := n.notifyDelays()
+func (n *Notifier) retryNotify(ctx context.Context, cfg Config, note Notification, target string, attempt int, notifyID string, env []string) (bool, error) {
+	delays := notifyDelays(cfg)
 	for try := 0; ; try++ {
-		delivered, err := n.attemptNotify(ctx, note, target, attempt, notifyID, env)
+		delivered, err := n.attemptNotify(ctx, cfg, note, target, attempt, notifyID, env)
 		if delivered || err != nil {
 			return delivered, err
 		}
@@ -213,8 +230,8 @@ func (n *Notifier) retryNotify(ctx context.Context, note Notification, target st
 
 // attemptNotify runs the notify command once. After a failure, the
 // optional check command can still count the note as delivered.
-func (n *Notifier) attemptNotify(ctx context.Context, note Notification, target string, attempt int, notifyID string, env []string) (bool, error) {
-	res := n.run(ctx, n.Config.NotifyTemplate, env)
+func (n *Notifier) attemptNotify(ctx context.Context, cfg Config, note Notification, target string, attempt int, notifyID string, env []string) (bool, error) {
+	res := runTemplate(ctx, cfg.NotifyTimeout.Duration, cfg.NotifyTemplate, env)
 	if err := n.record(note, target, attempt, notifyID, res); err != nil {
 		return false, err
 	}
@@ -224,17 +241,17 @@ func (n *Notifier) attemptNotify(ctx context.Context, note Notification, target 
 	if ctx.Err() != nil {
 		return false, fmt.Errorf("notify: %w", ctx.Err())
 	}
-	return n.confirmNotify(ctx, note, target, attempt, notifyID, env)
+	return n.confirmNotify(ctx, cfg, note, target, attempt, notifyID, env)
 }
 
 // confirmNotify runs notifyCheckCommand. Exit 0 means the message was
 // stored, delivered, held, or queued. An empty command skips the check.
-func (n *Notifier) confirmNotify(ctx context.Context, note Notification, target string, attempt int, notifyID string, env []string) (bool, error) {
-	cmd := strings.TrimSpace(n.Config.NotifyCheckCommand)
+func (n *Notifier) confirmNotify(ctx context.Context, cfg Config, note Notification, target string, attempt int, notifyID string, env []string) (bool, error) {
+	cmd := strings.TrimSpace(cfg.NotifyCheckCommand)
 	if cmd == "" {
 		return false, nil
 	}
-	res := n.run(ctx, cmd, env)
+	res := runTemplate(ctx, cfg.NotifyTimeout.Duration, cmd, env)
 	if err := n.record(note, target, attempt, notifyID, res); err != nil {
 		return false, err
 	}
@@ -247,12 +264,12 @@ func (n *Notifier) confirmNotify(ctx context.Context, note Notification, target 
 	return false, nil
 }
 
-func (n *Notifier) notifyDelays() []time.Duration {
-	if n.Config.NotifyRetryAfter == nil {
+func notifyDelays(cfg Config) []time.Duration {
+	if cfg.NotifyRetryAfter == nil {
 		return []time.Duration{DefaultNotifyRetry1, DefaultNotifyRetry2}
 	}
-	out := make([]time.Duration, len(n.Config.NotifyRetryAfter))
-	for i, d := range n.Config.NotifyRetryAfter {
+	out := make([]time.Duration, len(cfg.NotifyRetryAfter))
+	for i, d := range cfg.NotifyRetryAfter {
 		out[i] = d.Duration
 	}
 	return out
@@ -278,10 +295,9 @@ type result struct {
 	err      error
 }
 
-// run runs template with sh -c, the same way decide runs its
+// runTemplate runs template with sh -c, the same way decide runs its
 // notifyTemplate. Fields are passed only in env, never in the command.
-func (n *Notifier) run(ctx context.Context, template string, env []string) result {
-	timeout := n.Config.NotifyTimeout.Duration
+func runTemplate(ctx context.Context, timeout time.Duration, template string, env []string) result {
 	if timeout <= 0 {
 		timeout = DefaultNotifyTimeout
 	}
@@ -328,19 +344,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return nil
 }
 
-func (n *Notifier) target(name string) string { return n.Config.Target(name) }
-
 // withNames fills the author's name and rewrites <@U…> mentions in the
 // shown text to @Name. The note is a copy; the stored message keeps its
 // raw text.
 func (n *Notifier) withNames(ctx context.Context, note Notification) Notification {
-	if n.Names == nil {
+	names := n.names()
+	if names == nil {
 		return note
 	}
 	if note.AuthorName == "" {
-		note.AuthorName = n.Names.Name(ctx, note.Author)
+		note.AuthorName = names.Name(ctx, note.Author)
 	}
-	note.Text = n.Names.Mentions(ctx, note.Text)
+	note.Text = names.Mentions(ctx, note.Text)
 	return note
 }
 
@@ -352,8 +367,8 @@ func authorLabel(note Notification) string {
 	return note.AuthorName + " (" + note.Author + ")"
 }
 
-func (n *Notifier) env(note Notification, target, notifyID string) []string {
-	text := excerpt(note.Text, n.Config.ExcerptLimit)
+func envForNote(cfg Config, note Notification, target, notifyID string) []string {
+	text := excerpt(note.Text, cfg.ExcerptLimit)
 	watchID, outboxID := "", ""
 	if note.WatchID != 0 {
 		watchID = strconv.FormatInt(note.WatchID, 10)

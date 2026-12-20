@@ -257,7 +257,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // not stop the others. The errors are joined.
 func (c *CatchUp) Run(ctx context.Context) error {
 	now := c.Proc.Now()
-	watches, err := c.Proc.Store.catchUpWatches(now, c.Proc.Config.ReopenWindow.Duration)
+	watches, err := c.Proc.Store.catchUpWatches(now, c.Proc.config().ReopenWindow.Duration)
 	if err != nil {
 		return err
 	}
@@ -287,7 +287,7 @@ func (c *CatchUp) Run(ctx context.Context) error {
 // Sweep runs a catch-up and then closes quiet watches.
 func (c *CatchUp) Sweep(ctx context.Context) error {
 	err := c.Run(ctx)
-	_, expErr := c.Proc.Store.ExpireWatches(c.Proc.Now(), c.Proc.Config.QuietExpiry.Duration)
+	_, expErr := c.Proc.Store.ExpireWatches(c.Proc.Now(), c.Proc.config().QuietExpiry.Duration)
 	return errors.Join(err, expErr)
 }
 

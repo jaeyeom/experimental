@@ -7,6 +7,8 @@ go_library(
         "catchup.go",
         "channel.go",
         "config.go",
+        "config_reload.go",
+        "control.go",
         "enrich.go",
         "events.go",
         "hub.go",
@@ -29,6 +31,7 @@ go_library(
         "//devtools/pkg/outbox:go_default_library",
         "@com_github_chorong_sh_chorong//decide:go_default_library",
         "@com_github_chorong_sh_chorong//pkg/sqlitedb:go_default_library",
+        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -39,8 +42,10 @@ go_test(
         "agents_test.go",
         "catchup_test.go",
         "channel_test.go",
+        "config_reload_test.go",
         "config_test.go",
         "contrib_test.go",
+        "control_test.go",
         "decidecmd_test.go",
         "enrich_test.go",
         "events_test.go",

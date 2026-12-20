@@ -186,6 +186,13 @@ The file is =${XDG_CONFIG_HOME:-$HOME/.config}/slackwatch/config.json=.
 ~--config <path>~ or ~SLACKWATCH_CONFIG~ overrides that path. A missing
 file means all defaults. An unknown key is an error.
 
+Run ~slackwatch reload-config~ (or send ~SIGHUP~ to ~slackwatch serve~)
+to reread, validate, and apply config changes without restarting. On any
+error, the old config stays active and the error is reported in both
+the command output and the daemon log. All keys reload live except
+~dbPath~, ~tokenFile~, and ~post.mode~, which are reported as
+~needs restart~.
+
 Four keys matter before the rest:
 
 - ~tokenFile~ is the path of the JSON file with the Slack tokens.
@@ -537,6 +544,7 @@ resolving the channel.
 | Command | Does |
 |---------+------|
 | ~serve~ | Run the server: Socket Mode, catch-up, and the sweep. |
+| ~reload-config [--json]~ | Revalidate and apply config changes to the running ~serve~ process (same as ~SIGHUP~). Reports changed restart-only keys (~dbPath~, ~tokenFile~, ~post.mode~) as ~needs restart~. |
 | ~status [--json]~ | Show the server heartbeat. |
 | ~inbound [--since WHEN] [--json]~ | List recorded DMs and mentions, oldest first. |
 | ~notice mark ID --no-action\vert--handled\vert--escalated [--note S]~ | Record a triage outcome on an inbound notice. ID is the notice id in the notification. Marking again replaces the outcome and records when. |

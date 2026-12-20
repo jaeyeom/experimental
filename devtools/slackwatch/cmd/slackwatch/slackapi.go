@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jaeyeom/experimental/devtools/slackwatch"
@@ -314,6 +315,14 @@ func searchFetched(m slack.SearchMessage) slackwatch.Fetched {
 // newProcessor learns the token owner from auth.test and builds the
 // processor shared by live events and catch-up.
 func newProcessor(ctx context.Context, api *slack.Client, cfg slackwatch.Config, store *slackwatch.Store, logger *slog.Logger) (*slackwatch.Processor, error) {
+	live := slackwatch.NewLiveConfig(cfg)
+	var liveNames atomic.Pointer[slackwatch.Names]
+	liveNames.Store(slackwatch.NewNames(cfg.Names, store, slackReader{api: api}, logger))
+	return newProcessorWithLive(ctx, api, live, &liveNames, store, logger)
+}
+
+func newProcessorWithLive(ctx context.Context, api *slack.Client, live *slackwatch.LiveConfig, liveNames *atomic.Pointer[slackwatch.Names], store *slackwatch.Store, logger *slog.Logger) (*slackwatch.Processor, error) {
+	cfg := live.Get()
 	auth, err := api.AuthTestContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("slack auth.test: %w", err)
@@ -323,20 +332,30 @@ func newProcessor(ctx context.Context, api *slack.Client, cfg slackwatch.Config,
 			return nil, err //nolint:wrapcheck // Already descriptive.
 		}
 	}
-	names := slackwatch.NewNames(cfg.Names, store, slackReader{api: api}, logger)
 	var ownPosts slackwatch.OwnPostLinker
 	if cfg.Post.Mode == slackwatch.PostModeHandoff {
-		ownPosts = &slackwatch.Outbox{Store: store, Config: cfg}
+		ownPosts = &slackwatch.Outbox{
+			Store:  store,
+			Config: cfg,
+			Reload: func() (slackwatch.Config, error) { return live.Get(), nil },
+		}
 	}
 	return &slackwatch.Processor{
-		Store:    store,
-		Notifier: &slackwatch.Notifier{Store: store, Config: cfg, Logger: logger, Names: names},
-		OwnPosts: ownPosts,
-		Config:   cfg,
-		Self:     auth.UserID,
-		TeamURL:  auth.URL,
-		Now:      time.Now,
-		Logger:   logger,
+		Store: store,
+		Notifier: &slackwatch.Notifier{
+			Store:     store,
+			Config:    cfg,
+			GetConfig: live.Get,
+			GetNames:  liveNames.Load,
+			Logger:    logger,
+		},
+		OwnPosts:  ownPosts,
+		Config:    cfg,
+		GetConfig: live.Get,
+		Self:      auth.UserID,
+		TeamURL:   auth.URL,
+		Now:       time.Now,
+		Logger:    logger,
 	}, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os/signal"
+	"sync/atomic"
 	"time"
 
 	"github.com/jaeyeom/experimental/devtools/slackwatch"
@@ -72,7 +73,11 @@ type sweeper interface {
 // beside event handling so acks are not delayed.
 func serve(ctx context.Context, configPath string, cfg slackwatch.Config, store *slackwatch.Store, tokens slackwatch.Tokens, logger *slog.Logger) error {
 	api := slack.New(tokens.UserToken, slack.OptionAppLevelToken(tokens.AppToken))
-	proc, err := newProcessor(ctx, api, cfg, store, logger)
+	live := slackwatch.NewLiveConfig(cfg)
+	var liveNames atomic.Pointer[slackwatch.Names]
+	reader := slackReader{api: api}
+	liveNames.Store(slackwatch.NewNames(cfg.Names, store, reader, logger))
+	proc, err := newProcessorWithLive(ctx, api, live, &liveNames, store, logger)
 	if err != nil {
 		return err
 	}
@@ -82,10 +87,17 @@ func serve(ctx context.Context, configPath string, cfg slackwatch.Config, store 
 	defer hb.stop() // Deferred first, so it runs after cancel.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	intervalChanged := make(chan struct{}, 1)
+	stopReload, err := startConfigReload(ctx, configPath, live, &liveNames, store, reader, intervalChanged, logger)
+	if err != nil {
+		return err
+	}
+	defer stopReload()
 	go hb.run(ctx)
 	sweeps := make(chan struct{}, 1)
-	go runSweeps(ctx, &slackwatch.CatchUp{Slack: slackReader{api: api, channels: store}, Proc: proc}, sweeps, cfg.SweepInterval.Duration, hb.swept, logger)
-	startOutbox(ctx, configPath, cfg, store, logger, hb.outboxPolled)
+	getInterval := func() time.Duration { return live.Get().SweepInterval.Duration }
+	go runSweeps(ctx, &slackwatch.CatchUp{Slack: slackReader{api: api, channels: store}, Proc: proc}, sweeps, intervalChanged, getInterval, hb.swept, logger)
+	startOutboxLive(ctx, configPath, live, &liveNames, store, logger, hb.outboxPolled)
 	done := make(chan error, 1)
 	go func() { done <- client.RunContext(ctx) }()
 	for {
@@ -108,13 +120,19 @@ func serve(ctx context.Context, configPath string, cfg slackwatch.Config, store 
 	}
 }
 
-// runSweeps sweeps on each trigger and every interval until ctx ends.
-// Each result goes to done, with catchUp set for a triggered sweep (a
-// connect). Errors are logged; the next sweep retries.
-func runSweeps(ctx context.Context, s sweeper, trigger <-chan struct{}, interval time.Duration, done func(catchUp bool, err error), logger *slog.Logger) {
-	if interval <= 0 {
-		interval = slackwatch.DefaultSweepInterval
+func normalizeSweepInterval(d time.Duration) time.Duration {
+	if d <= 0 {
+		return slackwatch.DefaultSweepInterval
 	}
+	return d
+}
+
+// runSweeps sweeps on each trigger and every interval until ctx ends.
+// Signaling intervalChanged resets the ticker to getInterval. Each
+// result goes to done, with catchUp set for a triggered sweep (a
+// connect). Errors are logged; the next sweep retries.
+func runSweeps(ctx context.Context, s sweeper, trigger, intervalChanged <-chan struct{}, getInterval func() time.Duration, done func(catchUp bool, err error), logger *slog.Logger) {
+	interval := normalizeSweepInterval(getInterval())
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	var catchUp bool
@@ -122,6 +140,12 @@ func runSweeps(ctx context.Context, s sweeper, trigger <-chan struct{}, interval
 		select {
 		case <-ctx.Done():
 			return
+		case <-intervalChanged:
+			if next := normalizeSweepInterval(getInterval()); next != interval {
+				interval = next
+				tick.Reset(interval)
+			}
+			continue
 		case <-trigger:
 			catchUp = true
 		case <-tick.C:

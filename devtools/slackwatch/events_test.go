@@ -607,7 +607,7 @@ func TestFooterAfterOwnedAddDoesNotNotify(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The footer rule classified the post before add landed.
-	if _, err := f.proc.apply(context.Background(), post, decision{act: actFooter}, f.now); err != nil {
+	if _, err := f.proc.apply(context.Background(), f.proc.config(), post, decision{act: actFooter}, f.now); err != nil {
 		t.Fatal(err)
 	}
 	w, err := f.store.FindWatch(ref)

@@ -3279,7 +3279,11 @@ func (o *Outbox) LinkOwnPost(m Message, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	r, ok := matchOutbox(m, rs, o.Config.FooterPattern.Regexp)
+	cfg, err := o.config()
+	if err != nil {
+		return false, err
+	}
+	r, ok := matchOutbox(m, rs, cfg.FooterPattern.Regexp)
 	if !ok {
 		return false, nil
 	}

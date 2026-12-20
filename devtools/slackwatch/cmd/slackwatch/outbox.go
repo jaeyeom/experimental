@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
@@ -1094,6 +1095,7 @@ func cmdPin(configPath string, args []string, stdout, stderr io.Writer) int {
 	if err := store.SetPostingDisabled(""); err != nil {
 		return fail(stderr, err)
 	}
+	notifyPinReload(cfg.DBPath, stderr)
 	fmt.Fprintf(stdout, "pinned the write token of %s; posting enabled\n", auth.UserID)
 	return 0
 }
@@ -1185,6 +1187,18 @@ func pollOutbox(ctx context.Context, poll func(context.Context) error, interval 
 // fails the first poll at startup and every poll after it, even with
 // nothing pending. polled receives each poll result.
 func startOutbox(ctx context.Context, configPath string, cfg slackwatch.Config, store *slackwatch.Store, logger *slog.Logger, polled func(error)) {
+	live := slackwatch.NewLiveConfig(cfg)
+	var liveNames atomic.Pointer[slackwatch.Names]
+	var info slackwatch.UserInfoGetter
+	if cfg.TokenFile != "" {
+		info = tokenUserInfo{cfg: cfg}
+	}
+	liveNames.Store(slackwatch.NewNames(cfg.Names, store, info, logger))
+	startOutboxLive(ctx, configPath, live, &liveNames, store, logger, polled)
+}
+
+func startOutboxLive(ctx context.Context, configPath string, live *slackwatch.LiveConfig, liveNames *atomic.Pointer[slackwatch.Names], store *slackwatch.Store, logger *slog.Logger, polled func(error)) {
+	cfg := live.Get()
 	if cfg.Post.Mode == "" || cfg.Post.Mode == slackwatch.PostModeHub {
 		return
 	}
@@ -1193,6 +1207,15 @@ func startOutbox(ctx context.Context, configPath string, cfg slackwatch.Config, 
 		return
 	}
 	o := newOutbox(configPath, cfg, store, logger, nil)
+	o.Reload = func() (slackwatch.Config, error) { return live.Get(), nil }
+	o.Decide = liveDecider{get: live.Get}
+	o.Notifier = &slackwatch.Notifier{
+		Store:     store,
+		Config:    cfg,
+		GetConfig: live.Get,
+		GetNames:  liveNames.Load,
+		Logger:    logger,
+	}
 	if cfg.Post.Mode == slackwatch.PostModeDirect {
 		if err := o.CheckIdentity(ctx); err != nil {
 			logger.Error("slackwatch serve: write token identity check", "error", err)
@@ -1200,7 +1223,19 @@ func startOutbox(ctx context.Context, configPath string, cfg slackwatch.Config, 
 	}
 	logger.Info("slackwatch serve: posting", "mode", cfg.Post.Mode)
 	poll := func(ctx context.Context) error {
-		if _, err := cfg.ResolveDecide(); err != nil {
+		cur := live.Get()
+		if o.Channels != nil {
+			o.Channels.TTL = cur.ChannelCacheTTL.Duration
+			o.Channels.MaxWait = cur.ChannelLookupWait.Duration
+		}
+		if o.Users != nil {
+			o.Users.TTL = cur.ChannelCacheTTL.Duration
+			o.Users.MaxWait = cur.ChannelLookupWait.Duration
+		}
+		if liveNames != nil {
+			o.Names = liveNames.Load()
+		}
+		if _, err := cur.ResolveDecide(); err != nil {
 			return err //nolint:wrapcheck // Already names decideCommand.
 		}
 		return o.Poll(ctx) //nolint:wrapcheck // Already descriptive.

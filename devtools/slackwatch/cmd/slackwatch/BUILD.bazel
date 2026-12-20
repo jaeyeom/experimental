@@ -7,6 +7,7 @@ go_library(
         "notice.go",
         "outbox.go",
         "owner.go",
+        "reload.go",
         "serve.go",
         "skill.go",
         "slackapi.go",
@@ -45,6 +46,7 @@ go_test(
         "notice_test.go",
         "outbox_test.go",
         "outboxpoll_test.go",
+        "reload_test.go",
         "serve_test.go",
         "skill_test.go",
         "slackapi_test.go",
@@ -61,6 +63,7 @@ go_test(
         "@com_github_slack_go_slack//:go_default_library",
         "@com_github_slack_go_slack//slackevents:go_default_library",
         "@com_github_slack_go_slack//socketmode:go_default_library",
+        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 

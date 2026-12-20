@@ -69,25 +69,26 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 }
 
 var commands = map[string]func(configPath string, args []string, stdout, stderr io.Writer) int{
-	"serve":   cmdServe,
-	"add":     cmdAdd,
-	"claim":   cmdClaim,
-	"done":    cmdDone,
-	"snooze":  cmdSnooze,
-	"ack":     cmdAck,
-	"ls":      cmdLs,
-	"show":    cmdShow,
-	"sub":     cmdSub,
-	"unsub":   cmdUnsub,
-	"subs":    cmdSubs,
-	"status":  cmdStatus,
-	"inbound": cmdInbound,
-	"notice":  cmdNotice,
-	"digest":  cmdDigest,
-	"post":    cmdPost,
-	"outbox":  cmdOutbox,
-	"canned":  cmdCanned,
-	"pin":     cmdPin,
+	"serve":         cmdServe,
+	"reload-config": cmdReloadConfig,
+	"add":           cmdAdd,
+	"claim":         cmdClaim,
+	"done":          cmdDone,
+	"snooze":        cmdSnooze,
+	"ack":           cmdAck,
+	"ls":            cmdLs,
+	"show":          cmdShow,
+	"sub":           cmdSub,
+	"unsub":         cmdUnsub,
+	"subs":          cmdSubs,
+	"status":        cmdStatus,
+	"inbound":       cmdInbound,
+	"notice":        cmdNotice,
+	"digest":        cmdDigest,
+	"post":          cmdPost,
+	"outbox":        cmdOutbox,
+	"canned":        cmdCanned,
+	"pin":           cmdPin,
 }
 
 func usage(w io.Writer) {
@@ -96,6 +97,9 @@ func usage(w io.Writer) {
 
 Commands:
   slackwatch serve    run the watcher (Socket Mode, catch-up, sweep)
+  slackwatch reload-config [--json]
+                      revalidate and apply config changes without restarting serve;
+                      reports changed restart-only keys as "needs restart" (same as SIGHUP)
   slackwatch add <post> [--owner T] [--purpose S] [--ref R ...] [--until DATE] [--source outbox|hook|manual] [--reopen-on any|addressed] [--owner-unchecked]
                       watch a post; a thread reply is watched on its parent thread
   slackwatch claim <post> --owner T [--purpose S] [--ref R ...]

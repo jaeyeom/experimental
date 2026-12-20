@@ -142,7 +142,7 @@ func TestRunSweepsOnTrigger(t *testing.T) {
 	catchUps := make(chan bool, 1)
 	done := make(chan struct{})
 	go func() {
-		runSweeps(ctx, s, trigger, time.Hour, func(catchUp bool, _ error) { catchUps <- catchUp }, discardLogger())
+		runSweeps(ctx, s, trigger, nil, func() time.Duration { return time.Hour }, func(catchUp bool, _ error) { catchUps <- catchUp }, discardLogger())
 		close(done)
 	}()
 	trigger <- struct{}{}
@@ -163,7 +163,7 @@ func TestRunSweepsOnInterval(t *testing.T) {
 	s := &fakeSweeper{swept: make(chan struct{})}
 	done := make(chan struct{})
 	go func() {
-		runSweeps(ctx, s, nil, time.Millisecond, func(bool, error) {}, discardLogger())
+		runSweeps(ctx, s, nil, nil, func() time.Duration { return time.Millisecond }, func(bool, error) {}, discardLogger())
 		close(done)
 	}()
 	for range 2 {
