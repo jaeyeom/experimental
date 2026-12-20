@@ -60,11 +60,14 @@
           # still close a pane.
           # prefix+up and prefix+down cycle agents in the agent panel.
           # Up is previous, Down is next. prefix+n and prefix+p stay tabs.
+          # prefix+; jumps globally to the previously focused pane across tabs
+          # and workspaces for quick back-and-forth toggling.
           [keys]
           prefix = "ctrl+]"
           close_pane = ""
           previous_agent = "prefix+up"
           next_agent = "prefix+down"
+          last_pane = "prefix+;"
       register: herdr_prefix_config
 
     # blockinfile appends the managed block verbatim, so a hand-written [keys]

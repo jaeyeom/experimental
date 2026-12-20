@@ -479,6 +479,7 @@ func TestHerdrSkippedOnTermux(t *testing.T) {
 		"close_pane = \"\"",
 		"previous_agent = \"prefix+up\"",
 		"next_agent = \"prefix+down\"",
+		"last_pane = \"prefix+;\"",
 	} {
 		if !strings.Contains(setup, want) {
 			t.Errorf("setup-herdr.yml missing %q", want)
