@@ -508,6 +508,7 @@ ln -sf {{ user_bin_directory }}/../lib/detekt/bin/detekt-cli {{ user_bin_directo
 			{Playbook: "setup-user-bin-directory", When: WhenDebianLike},
 		},
 	},
+	experimentalGoTool("diskreclaim", "devtools/diskreclaim/cmd/diskreclaim"),
 	{
 		command:   "docker",
 		platforms: nil, // No installation tasks - only conditional imports

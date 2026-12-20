@@ -1,0 +1,10 @@
+[Unit]
+Description=run diskreclaim every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+Unit=diskreclaim.service
+
+[Install]
+WantedBy=timers.target

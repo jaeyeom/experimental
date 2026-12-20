@@ -1,0 +1,11 @@
+[Unit]
+Description=diskreclaim 30-second disk-growth alarm watcher
+
+[Service]
+Type=simple
+ExecStart=%h/go/bin/diskreclaim watch
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

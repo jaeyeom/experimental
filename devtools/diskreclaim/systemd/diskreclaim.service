@@ -1,0 +1,6 @@
+[Unit]
+Description=diskreclaim safe cache cleanup and growth alarm check
+
+[Service]
+Type=oneshot
+ExecStart=%h/go/bin/diskreclaim run

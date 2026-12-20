@@ -1251,6 +1251,22 @@ sh_test(
 )
 
 sh_test(
+    name = "diskreclaim_syntax_test",
+    srcs = ["test_ansible_syntax.sh"],
+    args = ["diskreclaim.yml"],
+    data = [
+        "diskreclaim.yml",
+        "go.yml",
+        "setup-shell-profile.yml",
+        "setup-user-go-bin-directory.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
     name = "diskwatch_syntax_test",
     srcs = ["test_ansible_syntax.sh"],
     args = ["diskwatch.yml"],
@@ -5180,6 +5196,7 @@ test_suite(
         ":delta_syntax_test",
         ":detekt_syntax_test",
         ":direnv_syntax_test",
+        ":diskreclaim_syntax_test",
         ":diskwatch_syntax_test",
         ":docker_syntax_test",
         ":e_syntax_test",

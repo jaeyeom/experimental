@@ -983,6 +983,7 @@ func TestMigratedAndExperimentalToolSources(t *testing.T) {
 	}
 
 	expTools := []string{
+		"diskreclaim",
 		"gh-pr-review",
 		"healthsnap",
 		"org-lint",

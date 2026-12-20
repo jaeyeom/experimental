@@ -37,6 +37,7 @@ var commandVersionSpecs = map[string]versionSpec{
 	"box-renderer":                           {mode: modeVersionFlag},
 	"contacts":                               {mode: modeVersionJSON},
 	"devcheck":                               {mode: modeVersionJSON},
+	"diskreclaim":                            {mode: modeVersionJSON},
 	"diskwatch":                              {mode: modeVersionJSON},
 	"fork-keeper":                            {mode: modeVersionJSON},
 	"gh-outbox":                              {mode: modeVersionJSON},

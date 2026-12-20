@@ -9,6 +9,7 @@ _COMMAND_PACKAGES = [
     "//devtools/authwatch/cmd/authwatch",
     "//devtools/contacts/cmd/contacts",
     "//devtools/devcheck/cmd/devcheck",
+    "//devtools/diskreclaim/cmd/diskreclaim",
     "//devtools/diskwatch/cmd/diskwatch",
     "//devtools/fork-keeper/cmd/fork-keeper",
     "//devtools/gh-nudge/cmd/gh-pr-review",

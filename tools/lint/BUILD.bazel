@@ -269,6 +269,8 @@ filegroup(
         "//devtools/devcheck/internal/config:go_srcs",
         "//devtools/devcheck/internal/detector:go_srcs",
         "//devtools/devcheck/internal/runner:go_srcs",
+        "//devtools/diskreclaim:go_srcs",
+        "//devtools/diskreclaim/cmd/diskreclaim:go_srcs",
         "//devtools/diskwatch:go_srcs",
         "//devtools/diskwatch/cmd/diskwatch:go_srcs",
         "//devtools/fork-keeper:go_srcs",

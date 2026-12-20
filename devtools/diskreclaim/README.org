@@ -1,0 +1,244 @@
+#+TITLE: diskreclaim
+#+DATE: 2026-12-20
+
+diskreclaim keeps free disk space above a floor by removing only safe,
+rebuildable caches. It runs in dry-run mode by default so you can
+review every decision before enabling live deletion, and it includes
+an always-on disk-growth alarm.
+
+* Quick start
+
+** Install
+
+#+BEGIN_SRC bash
+go install ./devtools/diskreclaim/cmd/diskreclaim
+#+END_SRC
+
+From outside this checkout, install from the module path:
+
+#+BEGIN_SRC bash
+go install github.com/jaeyeom/experimental/devtools/diskreclaim/cmd/diskreclaim@latest
+#+END_SRC
+
+** Config
+
+Create =~/.config/diskreclaim/config.toml= on Linux (or
+=~/Library/Application Support/diskreclaim/config.toml= on macOS when
+~XDG_CONFIG_HOME~ is unset). Unknown TOML keys are rejected as an error.
+
+#+BEGIN_SRC toml
+mode = "dry-run"
+mount = "/"
+floor = "100GiB"
+target = "120GiB"
+
+bazel_disk_cache = "~/.cache/bazel-disk-cache"
+pip_cache = "~/.cache/pip"
+uv_cache = "~/.cache/uv"
+plain_caches = []
+output_base_roots = ["~/.cache/bazel/_bazel_me"]
+never = ["~/src/main-checkout"]
+
+check_commands = [
+  ["/ABSOLUTE/PATH/check-workspace-in-use"],
+]
+
+notify = ["/ABSOLUTE/PATH/diskreclaim-notify"]
+
+pr_cache_ttl = "10m"
+check_timeout = "15s"
+command_timeout = "5m"
+gh_timeout = "30s"
+notify_timeout = "30s"
+
+[alarm]
+sample_interval = "30s"
+window = "5m"
+trigger_rate = "2GiB/min"
+rearm_rate = "1GiB/min"
+rearm_duration = "10m"
+#+END_SRC
+
+** Dry run
+
+#+BEGIN_SRC bash
+diskreclaim run --dry-run
+#+END_SRC
+
+Dry-run is the default even when ~--dry-run~ is omitted, unless the
+config explicitly sets ~mode = "live"~. Passing ~--dry-run~ always
+forces dry-run even if ~mode = "live"~. For each candidate that would
+be removed, it prints and logs:
+
+#+BEGIN_EXAMPLE
+would remove /home/me/.cache/pip (2.40GiB, plain cache)
+#+END_EXAMPLE
+
+Nothing is deleted in dry-run mode. The growth alarm stays active in
+every mode.
+
+* Config paths
+
+| OS    | Config                                                  | State                                                  | Log                                                       |
+|-------+---------------------------------------------------------+--------------------------------------------------------+-----------------------------------------------------------|
+| Linux | =~/.config/diskreclaim/config.toml=                     | =~/.local/state/diskreclaim/state.json=                | =~/.local/state/diskreclaim/diskreclaim.log=              |
+| macOS | =~/Library/Application Support/diskreclaim/config.toml= | =~/Library/Application Support/diskreclaim/state.json= | =~/Library/Application Support/diskreclaim/diskreclaim.log= |
+
+When ~XDG_CONFIG_HOME~ or ~XDG_STATE_HOME~ is set, those roots are
+used on either OS. ~state_file~ and ~log_file~ in the config override
+the default paths. A leading =~/= is expanded in path settings;
+commands in ~check_commands~ and ~notify~ are executed directly
+without a shell, so use absolute paths or binaries on ~PATH~.
+
+* Commands
+
+| Command                      | Behavior                                                                            |
+|------------------------------+-------------------------------------------------------------------------------------|
+| ~diskreclaim run~            | Record a growth-alarm sample and reclaim if free space is below ~floor~.            |
+| ~diskreclaim run --dry-run~  | Same as ~run~, forcing dry-run even when config has ~mode = "live"~.                |
+| ~diskreclaim status~         | Print free space, mode, floor, target, growth-alarm state, and cache counts.        |
+| ~diskreclaim status --json~  | Print the same status report as JSON.                                               |
+| ~diskreclaim watch~          | Sample free space every ~alarm.sample_interval~ (default ~30s~) for the alarm.      |
+
+~--config <path>~ selects another config file on every subcommand.
+
+| Code | Meaning                                                                            |
+|------+------------------------------------------------------------------------------------|
+| 0    | Command succeeded (including when free space is healthy or candidates were kept).  |
+| 1    | Runtime error (stat, state, log, deletion, or notify failure).                     |
+| 2    | Bad CLI usage or invalid config (including unknown TOML keys).                     |
+
+* What it may remove
+
+diskreclaim removes ONLY these three categories, and nothing else:
+
+1. Plain caches (~pip_cache~, ~uv_cache~, and ~plain_caches~).
+2. Bazel output bases under ~output_base_roots~ that pass *all* checks
+   below, sorted largest first.
+3. ~bazel_disk_cache~, last.
+
+It stops as soon as free space reaches ~target~ (default ~120GiB~). It
+never removes worktrees, git checkouts, anything matching ~never~,
+shared Bazel ~install/~ or ~cache/~ directories, symlinks, or anything
+reported in use or unknown.
+
+** Bazel output base safety checks
+
+Every check must succeed; any unknown result or error means *keep*:
+
+1. The basename is not ~install~ or ~cache~, and the entry is a real
+   directory (not a symlink).
+2. ~<output_base>/DO_NOT_BUILD_HERE~ exists, is a regular file, and
+   contains an absolute workspace path.
+3. Neither the output base nor the workspace path matches an entry in
+   ~never~ (checked after cleaning and resolving symlinks).
+4. No live Bazel server or client process has ~--output_base~ matching
+   this output base, and no lock is held on ~<output_base>/lock~
+   (checked with both ~fcntl(F_GETLK)~ and ~flock~).
+5. Every command in ~check_commands~ reports the workspace is not in
+   use.
+6. The workspace is finished: either the workspace directory no longer
+   exists (orphaned output base), or its current git branch has at
+   least one PR and every PR for that branch is ~MERGED~ or ~CLOSED~
+   according to ~gh pr list~ (results cached for ~pr_cache_ttl~,
+   default ~10m~). Detached HEAD, open PRs, branches with no PRs, and
+   ~gh~ errors all mean *keep*.
+
+For an output base whose workspace still exists, live mode runs
+~bazel --output_base=<path> clean --expunge~ inside the workspace. If
+that command fails, diskreclaim logs the error and does not fall back
+to deleting the directory. Plain recursive deletion (making read-only
+Bazel files writable first) is used only for orphaned output bases
+whose workspace directory is gone, plain caches, and ~bazel_disk_cache~.
+
+** check_commands exit code contract
+
+Each entry in ~check_commands~ is executed directly (no shell) with the
+workspace path appended as the final argument and set in
+~DISKRECLAIM_WORKSPACE~.
+
+| Result                                                     | Meaning     | Decision |
+|------------------------------------------------------------+-------------+----------|
+| Exit code ~0~                                              | In use      | *keep*   |
+| Exit code ~1~                                              | Not in use  | Continue |
+| Exec error, signal, timeout, or any other non-zero exit    | Check error | *keep*   |
+
+* Log and notify
+
+Every decision is appended as a JSON line to the log file with:
+~timestamp~, ~mode~, ~path~, ~decision~ (~would-remove~, ~removed~,
+~keep~, or ~error~), ~reason~, ~bytesFreed~, ~estimatedBytes~,
+~freeBefore~, and ~freeAfter~.
+
+In live mode, when a run triggers below ~floor~, one summary line is
+sent through ~notify~ (when configured) as a trailing argument and in
+~DISKRECLAIM_SUMMARY~:
+
+#+BEGIN_EXAMPLE
+diskreclaim: mode=live freed=12.50GiB removed=3 kept=2 errors=0 free_before=95.00GiB free_after=107.50GiB
+#+END_EXAMPLE
+
+* Growth alarm (always on)
+
+The growth alarm runs in every mode, including dry-run:
+
+- Samples are stored in ~state.json~ under an advisory lock so
+  ~diskreclaim run~ and ~diskreclaim watch~ can run safely side by
+  side.
+- If free space falls faster than ~alarm.trigger_rate~ (default
+  ~2GiB/min~) averaged over ~alarm.window~ (default ~5m~), ~notify~ is
+  invoked once with *only* the rule, the rate, and the free space —
+  never any paths:
+  #+BEGIN_EXAMPLE
+  rule=growth-alarm rate=2.50GiB/min free=110.00GiB
+  #+END_EXAMPLE
+  The alarm environment variables are ~DISKRECLAIM_RULE~,
+  ~DISKRECLAIM_RATE~, ~DISKRECLAIM_FREE~, and ~DISKRECLAIM_MESSAGE~.
+- After firing, the alarm re-arms once the drop rate stays below
+  ~alarm.rearm_rate~ (default ~1GiB/min~) for ~alarm.rearm_duration~
+  (default ~10m~).
+
+Because the systemd timer runs every 5 minutes, ~diskreclaim run~
+records one sample per timer run (which still detects sustained drops
+across 5-minute intervals), while ~diskreclaim watch~ samples every
+30 seconds for finer detection.
+
+* Systemd user units
+
+Unit files are shipped under ~devtools/diskreclaim/systemd/~:
+
+- ~diskreclaim.service~ — oneshot service running ~diskreclaim run~.
+- ~diskreclaim.timer~ — runs ~diskreclaim.service~ every 5 minutes.
+- ~diskreclaim-watch.service~ — optional service running
+  ~diskreclaim watch~ to sample free space every 30 seconds.
+
+The unit files expect the binary at ~%h/go/bin/diskreclaim~; edit
+~ExecStart~ if your ~GOBIN~ or ~GOPATH~ differs. Enabling them is a
+separate manual step:
+
+#+BEGIN_SRC bash
+mkdir -p ~/.config/systemd/user
+cp devtools/diskreclaim/systemd/diskreclaim.service ~/.config/systemd/user/
+cp devtools/diskreclaim/systemd/diskreclaim.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now diskreclaim.timer
+#+END_SRC
+
+To also run the 30-second growth-alarm sampler continuously:
+
+#+BEGIN_SRC bash
+cp devtools/diskreclaim/systemd/diskreclaim-watch.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now diskreclaim-watch.service
+#+END_SRC
+
+Check status and timer schedule with:
+
+#+BEGIN_SRC bash
+systemctl --user list-timers diskreclaim.timer
+systemctl --user status diskreclaim.service diskreclaim-watch.service
+#+END_SRC
+
+* Standard CLI protocol
+
+~diskreclaim~ implements ~version [--json]~, ~update [--check] [--ref <ref>] [--json]~, ~doctor [--json] [--offline]~, and ~skill [install|uninstall|status ...]~.
