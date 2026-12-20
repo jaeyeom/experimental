@@ -116,9 +116,12 @@
           # cached remote manifests; remove it once herdrdev/herdr#6141 is fixed upstream.
           #
           # Widens dialog and footer rules from bottom_non_empty_lines(2) to
-          # bottom_non_empty_lines(5) so a 2-line custom statusLine (e.g. agy-powerline,
-          # with or without an "esc to cancel" line above it) does not push dialog hint
-          # rows out of the detection window (herdrdev/herdr#6141, #5548).
+          # bottom_non_empty_lines(10) (and trust/file-access prompts to 15,
+          # spinner_working to 16) to budget for running background-task rows +
+          # separator rule + 2-line custom statusLine (e.g. agy-powerline, with or
+          # without an "esc to cancel" line above it) so trailing rows do not push
+          # dialog hint rows or working indicators out of the detection window
+          # (herdrdev/herdr#6141, #5548).
           # Also covers compact agy 1.5.x permission dialogs that omit "tab Amend"
           # (create/edit file: "f full diff"; file access: "↑/↓ Navigate" only).
 
@@ -126,7 +129,7 @@
           id = "permission_prompt"
           state = "blocked"
           priority = 300
-          region = "bottom_non_empty_lines(5)"
+          region = "bottom_non_empty_lines(10)"
           visible_blocker = true
           contains = ["navigate", "tab amend"]
 
@@ -134,7 +137,7 @@
           id = "question_prompt"
           state = "blocked"
           priority = 290
-          region = "bottom_non_empty_lines(5)"
+          region = "bottom_non_empty_lines(10)"
           visible_blocker = true
           contains = ["navigate", "esc skip"]
 
@@ -142,7 +145,7 @@
           id = "trust_prompt"
           state = "blocked"
           priority = 280
-          region = "bottom_non_empty_lines(10)"
+          region = "bottom_non_empty_lines(15)"
           visible_blocker = true
           contains = ["do you trust the contents of this project?", "yes, i trust this folder", "enter confirm"]
 
@@ -153,7 +156,7 @@
           id = "dialog_navigate_footer"
           state = "blocked"
           priority = 275
-          region = "bottom_non_empty_lines(5)"
+          region = "bottom_non_empty_lines(10)"
           visible_blocker = true
           contains = ["navigate"]
           any = [
@@ -170,7 +173,7 @@
           id = "file_access_prompt"
           state = "blocked"
           priority = 274
-          region = "bottom_non_empty_lines(10)"
+          region = "bottom_non_empty_lines(15)"
           visible_blocker = true
           contains = ["allow access to this file?", "↑/↓ navigate"]
           not = [
@@ -194,7 +197,7 @@
           id = "esc_cancel_footer_working"
           state = "working"
           priority = 110
-          region = "bottom_non_empty_lines(5)"
+          region = "bottom_non_empty_lines(10)"
           visible_working = true
           regex = ['(?m)^\s*─{3,}\s*esc to cancel\b']
 
@@ -202,7 +205,7 @@
           id = "spinner_working"
           state = "working"
           priority = 100
-          region = "bottom_non_empty_lines(12)"
+          region = "bottom_non_empty_lines(16)"
           visible_working = true
           line_regex = ['^\s*[\u2801-\u28FF]+\s+\S']
       register: herdr_agy_manifest

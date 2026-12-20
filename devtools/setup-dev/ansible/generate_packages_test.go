@@ -538,6 +538,60 @@ func TestHerdrSkillInstall(t *testing.T) {
 	}
 }
 
+func TestHerdrAgyManifestOverride(t *testing.T) {
+	dir := ansiblePlaybookDir(t)
+	content, err := os.ReadFile(filepath.Join(dir, "setup-herdr.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(content)
+
+	for _, want := range []string{
+		`dest: "{{ herdr_config_dir }}/agent-detection/agy.toml"`,
+		"register: herdr_agy_manifest",
+		"ansible.builtin.command: herdr server reload-agent-manifests",
+		"when: herdr_agy_manifest is changed",
+		"background-task rows",
+		"2-line",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("setup-herdr.yml missing %q", want)
+		}
+	}
+
+	wantRuleRegions := map[string]string{
+		"permission_prompt":         "bottom_non_empty_lines(10)",
+		"question_prompt":           "bottom_non_empty_lines(10)",
+		"trust_prompt":              "bottom_non_empty_lines(15)",
+		"dialog_navigate_footer":    "bottom_non_empty_lines(10)",
+		"file_access_prompt":        "bottom_non_empty_lines(15)",
+		"legacy_permission_prompt":  "whole_recent",
+		"esc_cancel_footer_working": "bottom_non_empty_lines(10)",
+		"spinner_working":           "bottom_non_empty_lines(16)",
+	}
+	sections := strings.Split(got, "[[rules]]")[1:]
+	if len(sections) == 0 {
+		t.Fatal("setup-herdr.yml has no [[rules]] blocks in agy.toml override")
+	}
+	found := make(map[string]bool, len(wantRuleRegions))
+	for _, sec := range sections {
+		for ruleID, wantRegion := range wantRuleRegions {
+			if strings.Contains(sec, fmt.Sprintf("id = %q", ruleID)) {
+				found[ruleID] = true
+				wantLine := fmt.Sprintf("region = %q", wantRegion)
+				if !strings.Contains(sec, wantLine) {
+					t.Errorf("rule %q missing %s in:\n%s", ruleID, wantLine, sec)
+				}
+			}
+		}
+	}
+	for ruleID := range wantRuleRegions {
+		if !found[ruleID] {
+			t.Errorf("setup-herdr.yml agy.toml override missing rule %q", ruleID)
+		}
+	}
+}
+
 func TestFactorySkillInstall(t *testing.T) {
 	dir := ansiblePlaybookDir(t)
 	read := func(name string) string {
