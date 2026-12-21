@@ -66,7 +66,6 @@ INSTALL_CMDS := \
 	./devtools/linters/cmd/pkgvar \
 	./devtools/linters/cmd/unnecessary-interface-assertion-linter \
 	./devtools/memstore/cmd/memstore \
-	./devtools/quotapace/cmd/quotapace \
 	./devtools/rename-jira-keys/cmd/rename-jira-keys \
 	./devtools/reviewpush/cmd/review-and-push-loop \
 	./devtools/secretwatch/cmd/secretwatch \

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chorong-sh/chorong/quotapace"
 	"github.com/jaeyeom/experimental/devtools/agent-pool/internal/protocol"
-	"github.com/jaeyeom/experimental/devtools/quotapace"
 )
 
 const (

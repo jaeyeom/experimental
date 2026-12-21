@@ -22,8 +22,8 @@ github.com/charmbracelet/x/cellbuf v0.0.15 h1:ur3pZy0o6z/R7EylET877CBxaiE1Sp1GMx
 github.com/charmbracelet/x/cellbuf v0.0.15/go.mod h1:J1YVbR7MUuEGIFPCaaZ96KDl5NoS0DAWkskup+mOY+Q=
 github.com/charmbracelet/x/term v0.2.2 h1:xVRT/S2ZcKdhhOuSP4t5cLi5o+JxklsoEObBSgfgZRk=
 github.com/charmbracelet/x/term v0.2.2/go.mod h1:kF8CY5RddLWrsgVwpw4kAa6TESp6EB5y3uxGLeCqzAI=
-github.com/chorong-sh/chorong v0.1.1 h1:i8AN8n3h/1HivwgVJZj2Ywsx1e6bI91/RkRuOGeHPf8=
-github.com/chorong-sh/chorong v0.1.1/go.mod h1:0a6BwmIh4/pxDd/XCVzE9ct6ifZSRyMK9e5b/wUCVTQ=
+github.com/chorong-sh/chorong v0.3.0 h1:YHr9Wg+BUG5pQqzovtMGqNdpldAyhAgqJBZye654DhA=
+github.com/chorong-sh/chorong v0.3.0/go.mod h1:EE2SCgCSGnBNkmBSULy9oWkQo/haUaaubiRvei5kSc8=
 github.com/clipperhouse/displaywidth v0.9.0 h1:Qb4KOhYwRiN3viMv1v/3cTBlz3AcAZX3+y9OLhMtAtA=
 github.com/clipperhouse/displaywidth v0.9.0/go.mod h1:aCAAqTlh4GIVkhQnJpbL0T/WfcrJXHcj8C0yjYcjOZA=
 github.com/clipperhouse/stringish v0.1.1 h1:+NSqMOr3GR6k1FdRhhnXrLfztGzuG+VuFDfatpWHKCs=

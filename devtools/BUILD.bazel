@@ -24,7 +24,6 @@ _COMMAND_PACKAGES = [
     "//devtools/linters/cmd/unnecessary-interface-assertion-linter",
     "//devtools/memstore/cmd/memstore",
     "//devtools/orglint/cmd/org-lint-go",
-    "//devtools/quotapace/cmd/quotapace",
     "//devtools/rename-jira-keys/cmd/rename-jira-keys",
     "//devtools/repo-sync/cmd/repo-sync",
     "//devtools/reviewpush/cmd/review-and-push-loop",

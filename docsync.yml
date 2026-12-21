@@ -315,11 +315,6 @@ rules:
       - path: devtools/pkg/README.md
         why: "shared package overview"
 
-  - match: ["devtools/quotapace/**"]
-    docs:
-      - path: devtools/quotapace/README.org
-        why: "tool overview and installation entry point"
-
   - match: ["devtools/rename-jira-keys/**"]
     docs:
       - path: devtools/rename-jira-keys/README.org
@@ -456,15 +451,6 @@ rules:
       - path: devtools/rename-jira-keys/README.org
         section: "* Safety Features"
         why: "word-boundary matching and overwrite checks"
-
-  - match: ["devtools/quotapace/internal/collect/claude/**"]
-    docs:
-      - path: devtools/quotapace/README.org
-        section: "* Sources"
-        why: "Claude Code collector credentials and usage endpoint"
-      - path: devtools/quotapace/README.org
-        section: "** Exit codes"
-        why: "collect claude exit codes"
 
   - match: ["devtools/magit/magit"]
     docs:

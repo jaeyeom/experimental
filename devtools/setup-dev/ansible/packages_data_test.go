@@ -858,7 +858,7 @@ func TestQuotapaceGoTool(t *testing.T) {
 	if !ok {
 		t.Fatalf("quotapace PlatformAll method = %T, want GoInstallMethod", tool.platforms[PlatformAll])
 	}
-	wantPath := "github.com/jaeyeom/experimental/devtools/quotapace/cmd/quotapace@" + experimentalVersion
+	wantPath := "github.com/chorong-sh/chorong/quotapace/cmd/quotapace@" + chorongVersion
 	if method.PkgPath != wantPath {
 		t.Errorf("quotapace PkgPath = %q, want %q", method.PkgPath, wantPath)
 	}
@@ -991,6 +991,7 @@ func TestMigratedAndExperimentalToolSources(t *testing.T) {
 		"gh-storage",
 		"gh-throttle",
 		"prsync",
+		"quotapace",
 	}
 	for _, cmd := range chorongTools {
 		tool := findPlatformSpecificTool(t, cmd)
@@ -1008,7 +1009,6 @@ func TestMigratedAndExperimentalToolSources(t *testing.T) {
 		"gh-pr-review",
 		"healthsnap",
 		"org-lint",
-		"quotapace",
 		"repo-sync",
 		"review-and-push-loop",
 		"slackwatch",

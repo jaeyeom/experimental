@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chorong-sh/chorong/quotapace"
 	"github.com/jaeyeom/experimental/devtools/agent-pool/internal/protocol"
 	"github.com/jaeyeom/experimental/devtools/agent-pool/internal/quota"
-	"github.com/jaeyeom/experimental/devtools/quotapace"
 )
 
 type fakeUsageReader struct {

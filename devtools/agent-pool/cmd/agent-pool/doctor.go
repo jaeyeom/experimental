@@ -126,7 +126,7 @@ func doctorCheckClaudeUsage(deps cliDeps) toolcli.DoctorCheck {
 				Name:   "quotapace",
 				Status: toolcli.StatusWarn,
 				Detail: "quotapace not found on PATH",
-				Hint:   "install quotapace via `make install`",
+				Hint:   "install quotapace via `brew install chorong-sh/tap/quotapace` or `go install github.com/chorong-sh/chorong/quotapace/cmd/quotapace@latest`",
 			}
 		}
 

@@ -50,7 +50,6 @@ var commandVersionSpecs = map[string]versionSpec{
 	"org-lint-go":                            {mode: modeVersionFlag},
 	"org-lint-parity":                        {mode: modeVersionFlag},
 	"pkgvar":                                 {mode: modeVersionFlag},
-	"quotapace":                              {mode: modeVersionJSON},
 	"rename-jira-keys":                       {mode: modeVersionFlag},
 	"repo-sync":                              {mode: modeVersionJSON},
 	"review-and-push-loop":                   {mode: modeVersionJSON},

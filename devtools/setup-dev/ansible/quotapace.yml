@@ -35,14 +35,14 @@
             quotapace_module_path: "{{ quotapace_installed.stdout.split()[1] }}"
             quotapace_module_version: "{{ quotapace_installed.stdout.split()[2] }}"
         - name: Determine the latest quotapace version
-          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/jaeyeom/experimental@{{ experimental_ref | default('main') }}"
+          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('latest') }}"
           register: quotapace_latest
           ignore_errors: yes
           changed_when: False
           when: >-
             quotapace_module_path | length > 0 and
-            (quotapace_module_path == 'github.com/jaeyeom/experimental' or
-            'github.com/jaeyeom/experimental'.startswith(quotapace_module_path ~ '/'))
+            (quotapace_module_path == 'github.com/chorong-sh/chorong' or
+            'github.com/chorong-sh/chorong'.startswith(quotapace_module_path ~ '/'))
 
         - name: Debug module path and version
           debug:
@@ -71,7 +71,7 @@
           - --installed-module
           - "{{ quotapace_module_path | default('') | trim }}"
           - --target-module
-          - github.com/jaeyeom/experimental
+          - github.com/chorong-sh/chorong
       register: quotapace_version_check
       changed_when: false
       check_mode: false
@@ -82,7 +82,7 @@
       when: (quotapace_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade quotapace
-      command: go install github.com/jaeyeom/experimental/devtools/quotapace/cmd/quotapace@{{ experimental_ref | default('main') }}
+      command: go install github.com/chorong-sh/chorong/quotapace/cmd/quotapace@{{ chorong_ref | default('latest') }}
       register: quotapace_upgrade
       until: quotapace_upgrade is succeeded
       retries: 3

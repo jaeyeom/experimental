@@ -1423,6 +1423,21 @@ func TestSetupVibeCodingImportsQuotapace(t *testing.T) {
 	if !strings.Contains(vibe, "cplt, quotapace") {
 		t.Error("setup-vibe-coding.yml completion message missing quotapace")
 	}
+
+	rawPlaybook, err := os.ReadFile(filepath.Join(dir, "quotapace.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	playbook := string(rawPlaybook)
+	for _, want := range []string{
+		`command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('latest') }}"`,
+		"- github.com/chorong-sh/chorong",
+		"command: go install github.com/chorong-sh/chorong/quotapace/cmd/quotapace@{{ chorong_ref | default('latest') }}",
+	} {
+		if !strings.Contains(playbook, want) {
+			t.Errorf("quotapace.yml missing %q", want)
+		}
+	}
 }
 
 func TestSccachePlaybook(t *testing.T) {

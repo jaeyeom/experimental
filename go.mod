@@ -56,7 +56,7 @@ require (
 )
 
 require (
-	github.com/chorong-sh/chorong v0.1.1
+	github.com/chorong-sh/chorong v0.3.0
 	github.com/stretchr/testify v1.12.1 // indirect
 )
 
