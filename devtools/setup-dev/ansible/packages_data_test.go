@@ -932,6 +932,27 @@ func TestCargoNextestTool(t *testing.T) {
 	}
 }
 
+func TestSccacheTool(t *testing.T) {
+	tool := findPlatformSpecificTool(t, "sccache")
+	if got, want := tool.platforms[PlatformDarwin], InstallMethod(BrewInstallMethod{Name: "sccache"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("sccache Darwin method = %#v, want %#v", got, want)
+	}
+	if got, want := tool.platforms[PlatformDebianLike], InstallMethod(CargoInstallMethod{Name: "sccache", Locked: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("sccache DebianLike method = %#v, want %#v", got, want)
+	}
+	if got, want := tool.platforms[PlatformTermux], InstallMethod(TermuxPkgInstallMethod{Name: "sccache"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("sccache Termux method = %#v, want %#v", got, want)
+	}
+
+	rustTools, err := os.ReadFile(filepath.Join(ansiblePlaybookDir(t), "setup-rust-tools.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rustTools), "- import_playbook: sccache.yml") {
+		t.Errorf("setup-rust-tools.yml does not import sccache.yml:\n%s", rustTools)
+	}
+}
+
 func TestFactoryGoTool(t *testing.T) {
 	tool := findPlatformSpecificTool(t, "factory")
 	method, ok := tool.platforms[PlatformAll].(GoInstallMethod)

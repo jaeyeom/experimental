@@ -1001,6 +1001,16 @@ curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix 
 		},
 	},
 	{
+		// Keep RUSTC_WRAPPER opt-in; do not mutate ~/.cargo/config.toml or shell profiles.
+		// On Debian/Ubuntu, CargoInstallMethod imports cargo-install-update, which provides pkg-config and libssl-dev.
+		command: "sccache",
+		platforms: map[PlatformName]InstallMethod{
+			PlatformDarwin:     BrewInstallMethod{Name: "sccache"},
+			PlatformDebianLike: CargoInstallMethod{Name: "sccache", Locked: true},
+			PlatformTermux:     TermuxPkgInstallMethod{Name: "sccache"},
+		},
+	},
+	{
 		command: "semgrep",
 		platforms: map[PlatformName]InstallMethod{
 			PlatformDarwin:     BrewInstallMethod{Name: "semgrep"},

@@ -3,6 +3,8 @@
 # - setup-cargo.yml provides: rustc, cargo, rustfmt, clippy + shell PATH setup
 # - rust-analyzer.yml provides: rust-analyzer (separate component/package)
 # - cargo-nextest.yml provides: cargo-nextest (fast Rust test runner)
+# - sccache.yml provides: sccache (shared compilation cache; RUSTC_WRAPPER stays opt-in)
 - import_playbook: setup-cargo.yml
 - import_playbook: rust-analyzer.yml
 - import_playbook: cargo-nextest.yml
+- import_playbook: sccache.yml

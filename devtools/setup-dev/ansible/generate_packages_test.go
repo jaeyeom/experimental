@@ -1424,3 +1424,45 @@ func TestSetupVibeCodingImportsQuotapace(t *testing.T) {
 		t.Error("setup-vibe-coding.yml completion message missing quotapace")
 	}
 }
+
+func TestSccachePlaybook(t *testing.T) {
+	dir := ansiblePlaybookDir(t)
+	raw, err := os.ReadFile(filepath.Join(dir, "sccache.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+
+	for _, want := range []string{
+		"import_playbook: setup-cargo.yml\n  when: " + WhenDebianLike,
+		"import_playbook: cargo-install-update.yml\n  when: " + WhenDebianLike,
+		"name: sccache",
+		"pkg install -y sccache",
+		"cargo install --locked sccache",
+		"cargo install-update --locked sccache",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("sccache.yml missing %q", want)
+		}
+	}
+
+	// RUSTC_WRAPPER must stay opt-in: neither sccache.yml nor setup-rust-tools.yml
+	// should write rustc-wrapper or export RUSTC_WRAPPER in non-comment lines.
+	for _, name := range []string{"sccache.yml", "setup-rust-tools.yml", "setup-cargo.yml"} {
+		content, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(content), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			for _, forbidden := range []string{"RUSTC_WRAPPER", "rustc-wrapper", "config.toml"} {
+				if strings.Contains(trimmed, forbidden) {
+					t.Errorf("%s:%d unexpectedly configures %q; RUSTC_WRAPPER must remain opt-in", name, i+1, forbidden)
+				}
+			}
+		}
+	}
+}
