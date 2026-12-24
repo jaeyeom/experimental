@@ -1,0 +1,43 @@
+---
+# setup-chorong.yml - chorong-sh/chorong and experimental devtools
+- import_playbook: cleanup-repo.yml
+- import_playbook: org-lint.yml
+- import_playbook: diskreclaim.yml
+- import_playbook: diskwatch.yml
+- import_playbook: healthsnap.yml
+- import_playbook: repo-sync.yml
+- import_playbook: gh-approve.yml
+- import_playbook: gh-codeowners.yml
+- import_playbook: gh-merge.yml
+- import_playbook: gh-nudge.yml
+- import_playbook: gh-pr-review.yml
+- import_playbook: gh-slack.yml
+- import_playbook: gh-storage.yml
+- import_playbook: gh-throttle.yml
+- import_playbook: prsync.yml
+- import_playbook: review-and-push-loop.yml
+- import_playbook: setup-factory.yml
+- import_playbook: setup-slackwatch.yml
+- import_playbook: setup-decide.yml
+- import_playbook: quotapace.yml
+  when: ansible_facts['env']['TERMUX_VERSION'] is not defined
+
+- name: Setup chorong tools
+  hosts: all
+  tasks:
+    - name: Include guard for setup-chorong playbook
+      block:
+        - name: Stop early if the setup-chorong playbook is already included
+          meta: end_play
+          when: setup_chorong_playbook_imported is defined
+        - name: Ensure the setup-chorong playbook is not included
+          set_fact:
+            setup_chorong_playbook_imported: true
+          when: setup_chorong_playbook_imported is not defined
+
+    - name: Chorong tools setup completed
+      debug:
+        msg: >-
+          All chorong tools have been installed: cleanup-repo, org-lint,
+          diskreclaim, diskwatch, healthsnap, repo-sync, gh-nudge tools,
+          prsync, review-and-push-loop, factory, slackwatch, decide, quotapace

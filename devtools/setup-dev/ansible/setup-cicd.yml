@@ -2,6 +2,9 @@
 # JS lint/format: oxlint + oxfmt are the default; biome, eslint, and prettier stay installed for other repos.
 - import_playbook: lcov.yml
 - import_playbook: shellcheck.yml
+- import_playbook: shfmt.yml
+- import_playbook: gitleaks.yml
+- import_playbook: goreleaser.yml
 - import_playbook: bazel-affected-tests.yml
 - import_playbook: org-lint.yml
 - import_playbook: task.yml
@@ -30,4 +33,4 @@
 
     - name: CI/CD environment setup completed
       debug:
-        msg: "All CI/CD tools have been installed: lcov, shellcheck, bazel-affected-tests, org-lint, task, copier, oxlint, oxfmt, biome, eslint, prettier, act, actionlint, circleci"
+        msg: "All CI/CD tools have been installed: lcov, shellcheck, shfmt, gitleaks, goreleaser, bazel-affected-tests, org-lint, task, copier, oxlint, oxfmt, biome, eslint, prettier, act, actionlint, circleci"

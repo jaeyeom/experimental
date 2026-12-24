@@ -193,15 +193,23 @@ func TestGhNudgeCommandsAreInstalledTogether(t *testing.T) {
 		t.Errorf("remaining gh-nudge commands = %v, cmd directories = %v", gotRemaining, remainingCmds)
 	}
 
-	vibe, err := os.ReadFile(filepath.Join(ansible, "setup-vibe-coding.yml"))
+	chorong, err := os.ReadFile(filepath.Join(ansible, "setup-chorong.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range append(append([]string(nil), wantMigrated...), remainingCmds...) {
 		line := "import_playbook: " + name + ".yml"
-		if !strings.Contains(string(vibe), line) {
-			t.Errorf("setup-vibe-coding.yml missing %q", line)
+		if !strings.Contains(string(chorong), line) {
+			t.Errorf("setup-chorong.yml missing %q", line)
 		}
+	}
+
+	vibe, err := os.ReadFile(filepath.Join(ansible, "setup-vibe-coding.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(vibe), "import_playbook: setup-chorong.yml") {
+		t.Error("setup-vibe-coding.yml missing import_playbook: setup-chorong.yml")
 	}
 }
 

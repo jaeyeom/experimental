@@ -1,0 +1,4 @@
+---
+# setup-godot.yml - Godot Engine and GDScript formatting tools (opt-in)
+- import_playbook: godot.yml
+- import_playbook: gdformat.yml

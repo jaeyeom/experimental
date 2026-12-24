@@ -1,3 +1,7 @@
 ---
 - import_playbook: pandoc.yml
+- import_playbook: hugo.yml
+- import_playbook: mkdocs.yml
+- import_playbook: gws.yml
+- import_playbook: jira.yml
 - import_playbook: gmi.yml  # Always put gmi.yml last.

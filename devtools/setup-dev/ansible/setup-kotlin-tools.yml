@@ -1,4 +1,7 @@
 ---
+- name: Setup kotlinc
+  import_playbook: kotlinc.yml
+
 - name: Setup ktlint
   import_playbook: ktlint.yml
 

@@ -1,3 +1,4 @@
 ---
 # setup-sql-tools.yml - SQL development tools
+- import_playbook: psql.yml
 - import_playbook: sqlfluff.yml

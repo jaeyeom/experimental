@@ -1,0 +1,9 @@
+---
+# setup-cli-extras.yml - Additional general-purpose CLI utilities
+- import_playbook: ag.yml
+- import_playbook: mediainfo.yml
+- import_playbook: tuir.yml
+- import_playbook: viddy.yml
+- import_playbook: w3m.yml
+- import_playbook: wget.yml
+- import_playbook: zip.yml

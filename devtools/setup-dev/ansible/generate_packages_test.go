@@ -674,13 +674,16 @@ func TestFactorySkillInstall(t *testing.T) {
 		t.Errorf("factory.yml TERMUX_VERSION count = %d, want 1 (herdr import only)", strings.Count(factory, "TERMUX_VERSION"))
 	}
 
-	vibe := read("setup-vibe-coding.yml")
-	wantVibe := "import_playbook: setup-herdr.yml\n  when: ansible_facts['env']['TERMUX_VERSION'] is not defined\n- import_playbook: setup-factory.yml\n"
-	if !strings.Contains(vibe, wantVibe) {
-		t.Errorf("setup-vibe-coding.yml missing unconditional setup-factory import after setup-herdr")
+	chorong := read("setup-chorong.yml")
+	if !strings.Contains(chorong, "\n- import_playbook: setup-factory.yml\n") {
+		t.Error("setup-chorong.yml missing unconditional setup-factory import")
 	}
-	if !strings.Contains(vibe, "herdr, factory, slackwatch, decide, aside") {
-		t.Error("setup-vibe-coding.yml completion message missing factory")
+	if !strings.Contains(chorong, "factory, slackwatch, decide") {
+		t.Error("setup-chorong.yml completion message missing factory")
+	}
+	vibe := read("setup-vibe-coding.yml")
+	if !strings.Contains(vibe, "import_playbook: setup-chorong.yml") {
+		t.Error("setup-vibe-coding.yml missing setup-chorong import")
 	}
 }
 
@@ -748,12 +751,16 @@ func TestSlackwatchSkillInstall(t *testing.T) {
 		t.Error("slackwatch.yml missing go install of devtools/slackwatch/cmd/slackwatch with experimental_ref")
 	}
 
-	vibe := read("setup-vibe-coding.yml")
-	if !strings.Contains(vibe, "- import_playbook: setup-factory.yml\n- import_playbook: setup-slackwatch.yml\n") {
-		t.Error("setup-vibe-coding.yml missing setup-slackwatch import after setup-factory")
+	chorong := read("setup-chorong.yml")
+	if !strings.Contains(chorong, "- import_playbook: setup-factory.yml\n- import_playbook: setup-slackwatch.yml\n") {
+		t.Error("setup-chorong.yml missing setup-slackwatch import after setup-factory")
 	}
-	if !strings.Contains(vibe, "factory, slackwatch, decide") {
-		t.Error("setup-vibe-coding.yml completion message missing slackwatch")
+	if !strings.Contains(chorong, "factory, slackwatch, decide") {
+		t.Error("setup-chorong.yml completion message missing slackwatch")
+	}
+	vibe := read("setup-vibe-coding.yml")
+	if !strings.Contains(vibe, "import_playbook: setup-chorong.yml") {
+		t.Error("setup-vibe-coding.yml missing setup-chorong import")
 	}
 }
 
@@ -826,12 +833,16 @@ func TestDecideSkillInstall(t *testing.T) {
 		t.Error("decide.yml missing go install of decide/cmd/decide with chorong_ref")
 	}
 
-	vibe := read("setup-vibe-coding.yml")
-	if !strings.Contains(vibe, "- import_playbook: setup-slackwatch.yml\n- import_playbook: setup-decide.yml\n") {
-		t.Error("setup-vibe-coding.yml missing setup-decide import after setup-slackwatch")
+	chorong := read("setup-chorong.yml")
+	if !strings.Contains(chorong, "- import_playbook: setup-slackwatch.yml\n- import_playbook: setup-decide.yml\n") {
+		t.Error("setup-chorong.yml missing setup-decide import after setup-slackwatch")
 	}
-	if !strings.Contains(vibe, "slackwatch, decide, aside") {
-		t.Error("setup-vibe-coding.yml completion message missing decide")
+	if !strings.Contains(chorong, "slackwatch, decide, quotapace") {
+		t.Error("setup-chorong.yml completion message missing decide")
+	}
+	vibe := read("setup-vibe-coding.yml")
+	if !strings.Contains(vibe, "import_playbook: setup-chorong.yml") {
+		t.Error("setup-vibe-coding.yml missing setup-chorong import")
 	}
 }
 
@@ -1410,18 +1421,26 @@ func TestAllDevtoolsCommandsHavePlaybooks(t *testing.T) {
 
 func TestSetupVibeCodingImportsQuotapace(t *testing.T) {
 	dir := ansiblePlaybookDir(t)
-	raw, err := os.ReadFile(filepath.Join(dir, "setup-vibe-coding.yml"))
+	rawChorong, err := os.ReadFile(filepath.Join(dir, "setup-chorong.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	vibe := string(raw)
+	chorong := string(rawChorong)
 
 	wantImport := "import_playbook: quotapace.yml\n  when: ansible_facts['env']['TERMUX_VERSION'] is not defined"
-	if !strings.Contains(vibe, wantImport) {
-		t.Errorf("setup-vibe-coding.yml missing %q", wantImport)
+	if !strings.Contains(chorong, wantImport) {
+		t.Errorf("setup-chorong.yml missing %q", wantImport)
 	}
-	if !strings.Contains(vibe, "cplt, quotapace") {
-		t.Error("setup-vibe-coding.yml completion message missing quotapace")
+	if !strings.Contains(chorong, "decide, quotapace") {
+		t.Error("setup-chorong.yml completion message missing quotapace")
+	}
+
+	rawVibe, err := os.ReadFile(filepath.Join(dir, "setup-vibe-coding.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawVibe), "import_playbook: setup-chorong.yml") {
+		t.Error("setup-vibe-coding.yml missing import_playbook: setup-chorong.yml")
 	}
 
 	rawPlaybook, err := os.ReadFile(filepath.Join(dir, "quotapace.yml"))
@@ -1477,6 +1496,85 @@ func TestSccachePlaybook(t *testing.T) {
 				if strings.Contains(trimmed, forbidden) {
 					t.Errorf("%s:%d unexpectedly configures %q; RUSTC_WRAPPER must remain opt-in", name, i+1, forbidden)
 				}
+			}
+		}
+	}
+}
+
+func TestAllPlaybookAndSetupGroupings(t *testing.T) {
+	chdirAnsiblePlaybookDir(t)
+
+	allDeps, err := getAllDependencies("all", map[string]bool{})
+	if err != nil {
+		t.Fatalf("getAllDependencies(all): %v", err)
+	}
+	inAll := make(map[string]bool, len(allDeps))
+	for _, dep := range allDeps {
+		inAll[dep] = true
+	}
+
+	for _, want := range []string{
+		"setup-agy",
+		"setup-kotex",
+		"setup-office-tools",
+		"setup-pass",
+		"setup-chorong",
+		"setup-ops-tools",
+		"setup-cli-extras",
+		"shfmt",
+		"gitleaks",
+		"goreleaser",
+		"cargo-add",
+		"cargo-outdated",
+		"kotlinc",
+		"psql",
+		"gemini",
+		"graphify",
+		"hugo",
+		"mkdocs",
+		"gws",
+		"jira",
+		"diskreclaim",
+		"diskwatch",
+		"healthsnap",
+		"repo-sync",
+		"cloudflared",
+		"kubectl",
+		"ag",
+		"mediainfo",
+		"tuir",
+		"viddy",
+		"w3m",
+		"wget",
+		"zip",
+	} {
+		if !inAll[want] {
+			t.Errorf("all.yml missing transitive dependency %q", want)
+		}
+	}
+
+	for _, optIn := range []string{"setup-godot", "setup-extra-langs", "antigravity"} {
+		if inAll[optIn] {
+			t.Errorf("all.yml unexpectedly imports opt-in playbook %q", optIn)
+		}
+	}
+
+	optInGroups := map[string][]string{
+		"setup-godot":       {"godot", "gdformat"},
+		"setup-extra-langs": {"dart", "mono", "nix", "ucm"},
+	}
+	for group, wantTools := range optInGroups {
+		deps, err := getAllDependencies(group, map[string]bool{})
+		if err != nil {
+			t.Fatalf("getAllDependencies(%s): %v", group, err)
+		}
+		depSet := make(map[string]bool, len(deps))
+		for _, d := range deps {
+			depSet[d] = true
+		}
+		for _, tool := range wantTools {
+			if !depSet[tool] {
+				t.Errorf("%s.yml missing dependency %q", group, tool)
 			}
 		}
 	}

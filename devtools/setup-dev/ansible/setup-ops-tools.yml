@@ -1,0 +1,4 @@
+---
+# setup-ops-tools.yml - Infrastructure and operations CLI tools
+- import_playbook: cloudflared.yml
+- import_playbook: kubectl.yml

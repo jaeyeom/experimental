@@ -1,30 +1,18 @@
 ---
-- import_playbook: gh-approve.yml
-- import_playbook: gh-codeowners.yml
-- import_playbook: gh-merge.yml
-- import_playbook: gh-nudge.yml
-- import_playbook: gh-pr-review.yml
+- import_playbook: setup-chorong.yml
 - import_playbook: gh-repox.yml
-- import_playbook: gh-slack.yml
-- import_playbook: gh-storage.yml
-- import_playbook: gh-throttle.yml
-- import_playbook: prsync.yml
-- import_playbook: review-and-push-loop.yml
 - import_playbook: setup-git.yml
 - import_playbook: claude.yml
 - import_playbook: setup-claude-toolbox.yml
 - import_playbook: setup-claude-privacy.yml
 - import_playbook: claudelytics.yml
+- import_playbook: gemini.yml
+- import_playbook: graphify.yml
 - import_playbook: setup-grok.yml
 - import_playbook: setup-herdr.yml
   when: ansible_facts['env']['TERMUX_VERSION'] is not defined
-- import_playbook: setup-factory.yml
-- import_playbook: setup-slackwatch.yml
-- import_playbook: setup-decide.yml
 - import_playbook: aside.yml
 - import_playbook: cplt.yml
-  when: ansible_facts['env']['TERMUX_VERSION'] is not defined
-- import_playbook: quotapace.yml
   when: ansible_facts['env']['TERMUX_VERSION'] is not defined
 
 - name: Setup vibe coding environment
@@ -42,4 +30,4 @@
 
     - name: Vibe coding environment setup completed
       debug:
-        msg: "All vibe coding tools have been installed: gh-nudge tools, gh-repox, prsync, claudelytics, grok, herdr, factory, slackwatch, decide, aside, cplt, quotapace"
+        msg: "All vibe coding tools have been installed: chorong tools, gh-repox, claudelytics, gemini, graphify, grok, herdr, aside, cplt"
