@@ -47,6 +47,7 @@ assert_eq "empty playbooks" "$(trim "$playbooks")" ""
 assert_eq "empty flags" "$(trim "$flags")" ""
 assert_eq "empty argv" "$(ansible_argv)" ""
 assert_eq "empty from" "$from_playbook" ""
+assert_eq "default no_ssh_check" "$no_ssh_check" "false"
 
 # --- Playbooks and plain flags ---
 ensure_parse_args --check -v all emacs
@@ -107,6 +108,26 @@ assert_eq "joined spaces flags" "$(trim "$flags")" ""
 ensure_parse_args --check -- -weird all
 assert_eq "separator playbooks" "$(trim "$playbooks")" "-weird all"
 assert_eq "separator argv" "$(ansible_argv)" "[--check]"
+
+# --- -- is respected for --no-ssh-check ---
+ensure_parse_args -- --no-ssh-check all
+assert_eq "separator no_ssh_check" "$no_ssh_check" "false"
+assert_eq "separator no_ssh_check playbooks" "$(trim "$playbooks")" "--no-ssh-check all"
+assert_eq "separator no_ssh_check argv" "$(ansible_argv)" ""
+
+# --- --no-ssh-check is consumed and not forwarded ---
+ensure_parse_args --no-ssh-check setup-hub-client
+assert_eq "no_ssh_check true" "$no_ssh_check" "true"
+assert_eq "no_ssh_check playbooks" "$(trim "$playbooks")" "setup-hub-client"
+assert_eq "no_ssh_check flags" "$(trim "$flags")" ""
+assert_eq "no_ssh_check argv" "$(ansible_argv)" ""
+
+ensure_parse_args --check --no-ssh-check -e foo=bar --from setup-git -- all
+assert_eq "no_ssh_check combined flag" "$no_ssh_check" "true"
+assert_eq "no_ssh_check combined from" "$from_playbook" "setup-git"
+assert_eq "no_ssh_check combined playbooks" "$(trim "$playbooks")" "all"
+assert_eq "no_ssh_check combined flags" "$(trim "$flags")" "--check"
+assert_eq "no_ssh_check combined argv" "$(ansible_argv)" "[--check][-e][foo=bar]"
 
 # --- Missing values are errors ---
 if ensure_parse_args all -e 2>/dev/null; then

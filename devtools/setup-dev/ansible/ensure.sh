@@ -70,6 +70,8 @@ ANSIBLE_GALAXY_CACHE="$CACHE_DIR/ansible-galaxy-collection"
 . "$(dirname "$0")/ansible_become.sh"
 # shellcheck source=devtools/setup-dev/ansible/ensure_args.sh disable=SC1091
 . "$(dirname "$0")/ensure_args.sh"
+# shellcheck source=devtools/setup-dev/ansible/ensure_ssh.sh disable=SC1091
+. "$(dirname "$0")/ensure_ssh.sh"
 
 # Parse arguments: separate ansible-playbook arguments from playbook targets
 # (see ensure_parse_args in ensure_args.sh). These flags read the next
@@ -79,8 +81,8 @@ ANSIBLE_GALAXY_CACHE="$CACHE_DIR/ansible-galaxy-collection"
 #   ./ensure.sh -e foo=bar -e 'msg="hello world"' --tags setup all
 # For any other flag that takes a value, use --flag=value, or the value is
 # treated as a playbook name. Arguments after -- are always playbooks.
-# --from is consumed here (not passed to ansible-playbook).
-# It starts at the leaf playbook file's include-guard (first play) so
+# --from and --no-ssh-check are consumed here (not passed to ansible-playbook).
+# --from starts at the leaf playbook file's include-guard (first play) so
 # that file's import_playbook lines still run:
 #   ./ensure.sh --from setup-git -- all
 ensure_parse_args "$@" || exit 1
@@ -142,66 +144,27 @@ pre_approve_urls() {
     done
 }
 
-# Pre-check for SSH key authentication
-ssh_key_exists=false
-for key_file in "$HOME/.ssh/id_ed25519" "$HOME/.ssh/id_ed25519_sk" "$HOME/.ssh/id_ecdsa_sk"; do
-    if [ -f "$key_file" ]; then
-        ssh_key_exists=true
-        break
-    fi
-done
-
-if [ "$ssh_key_exists" = false ]; then
-    echo "Error: No SSH key found." >&2
-    echo "Generate one with:" >&2
-    echo "  ssh-keygen -t ed25519 -C \"your_email@example.com\"" >&2
-    exit 1
+# Pre-check for SSH key authentication when selected playbooks require SSH.
+_ssh_imports_key=0
+if any_arg_imports setup-ssh-key.yml "$@"; then
+    _ssh_imports_key=1
 fi
-
-ssh_add_exit=0
-ssh-add -l >/dev/null 2>&1 || ssh_add_exit=$?
-if [ "$ssh_add_exit" -eq 2 ]; then
-    # Exit code 2 means the agent is not running
-    if [ -n "$SSH_AGENT_PID" ]; then
-        echo "Error: SSH agent is running but has no keys loaded." >&2
-        echo "Add your key with:" >&2
-        echo "  ssh-add" >&2
-    elif [ -n "$TERMUX_VERSION" ]; then
-        echo "Error: SSH agent is not running." >&2
-        echo "Enable the ssh-agent service with:" >&2
-        echo "  sv-enable ssh-agent" >&2
-        echo "Then restart your shell." >&2
-    elif command -v keychain >/dev/null 2>&1; then
-        echo "Error: SSH agent is not running." >&2
-        echo "Start the agent with keychain:" >&2
-        echo "  eval \$(keychain --eval --agents ssh id_ed25519)" >&2
-    else
-        echo "Error: SSH agent is not running." >&2
-        echo "Install keychain and start the agent:" >&2
-        if [ "$OS" = "Darwin" ]; then
-            echo "  brew install keychain" >&2
-        else
-            echo "  sudo apt install keychain  # or your package manager" >&2
-        fi
-        echo "  eval \$(keychain --eval --agents ssh id_ed25519)" >&2
-    fi
-    exit 1
-elif [ "$ssh_add_exit" -eq 1 ]; then
-    # Exit code 1 means the agent is running but has no keys
-    if [ -z "$SSHPASS" ]; then
-        echo "Error: No SSH keys are added to the agent, and the SSHPASS environment variable is not set." >&2
-        if [ -n "$TERMUX_VERSION" ]; then
-            echo "Add your key with:" >&2
-            echo "  ssh-add ~/.ssh/id_ed25519" >&2
-        elif command -v keychain >/dev/null 2>&1; then
-            echo "Add your key via keychain:" >&2
-            echo "  eval \$(keychain --eval --agents ssh id_ed25519)" >&2
-        else
-            echo "Add your key with:" >&2
-            echo "  ssh-add ~/.ssh/id_ed25519" >&2
-        fi
-        exit 1
-    fi
+_ssh_imports_hub=0
+if any_arg_imports setup-hub-client.yml "$@"; then
+    _ssh_imports_hub=1
+fi
+_ssh_key_exists=0
+if ensure_ssh_key_exists "$HOME"; then
+    _ssh_key_exists=1
+fi
+_ssh_interactive=0
+if [ -t 0 ]; then
+    _ssh_interactive=1
+fi
+# shellcheck disable=SC2154  # no_ssh_check is set by ensure_parse_args
+if ensure_ssh_check_needed "$no_ssh_check" "$_ssh_imports_key" "$_ssh_imports_hub" \
+    "$_ssh_key_exists" "$_ssh_interactive"; then
+    ensure_ssh_precheck "$OS" || exit 1
 fi
 
 # Pre-check for git identity variables when setup-git is transitively needed.
@@ -246,26 +209,24 @@ if any_arg_imports setup-git.yml "$@"; then
 fi
 
 # Interactive prompts for SSH key generation when setup-ssh-key is transitively needed
-if any_arg_imports setup-ssh-key.yml "$@"; then
-    if [ ! -f "$HOME/.ssh/id_ed25519" ] && [ ! -f "$HOME/.ssh/id_ed25519_sk" ] && [ ! -f "$HOME/.ssh/id_ecdsa_sk" ]; then
-        # Determine default email from git config or environment
-        default_email="${GIT_AUTHOR_EMAIL:-$(git config --global user.email 2>/dev/null)}"
+if [ "$_ssh_imports_key" -eq 1 ] && [ "$_ssh_key_exists" -eq 0 ] && [ "$_ssh_interactive" -eq 1 ]; then
+    # Determine default email from git config or environment
+    default_email="${GIT_AUTHOR_EMAIL:-$(git config --global user.email 2>/dev/null)}"
 
-        printf "Enter your email address for the SSH key comment [%s]: " "$default_email"
-        read -r ssh_email_input
-        if [ -n "$ssh_email_input" ]; then
-            export SSH_KEY_COMMENT="$ssh_email_input"
-        elif [ -n "$default_email" ]; then
-            export SSH_KEY_COMMENT="$default_email"
-        fi
-
-        printf "Do you have a hardware security key (e.g., YubiKey)? (yes/no) [no]: "
-        read -r ssh_hw_input
-        case "$ssh_hw_input" in
-            [Yy]|[Yy][Ee][Ss]) export SSH_USE_HARDWARE_KEY=yes ;;
-            *) export SSH_USE_HARDWARE_KEY=no ;;
-        esac
+    printf "Enter your email address for the SSH key comment [%s]: " "$default_email"
+    read -r ssh_email_input
+    if [ -n "$ssh_email_input" ]; then
+        export SSH_KEY_COMMENT="$ssh_email_input"
+    elif [ -n "$default_email" ]; then
+        export SSH_KEY_COMMENT="$default_email"
     fi
+
+    printf "Do you have a hardware security key (e.g., YubiKey)? (yes/no) [no]: "
+    read -r ssh_hw_input
+    case "$ssh_hw_input" in
+        [Yy]|[Yy][Ee][Ss]) export SSH_USE_HARDWARE_KEY=yes ;;
+        *) export SSH_USE_HARDWARE_KEY=no ;;
+    esac
 fi
 
 # Set GITHUB_TOKEN from gh CLI if not already set (for higher API rate limits)

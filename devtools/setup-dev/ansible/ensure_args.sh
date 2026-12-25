@@ -24,6 +24,8 @@ ensure_args_append() {
 #   flags          standalone flags without spaces, word-split by callers
 #                  that look for --check, -C, or -K
 #   from_playbook  the value of --from (not passed to ansible-playbook)
+#   no_ssh_check   "true" when --no-ssh-check is passed, else "false"
+#                  (not passed to ansible-playbook)
 # Value-taking flags read the next argument as their value, so
 #   ./ensure.sh -e foo=bar --tags setup all
 # runs only all.yml. Arguments after -- are always playbooks.
@@ -33,6 +35,8 @@ ensure_parse_args() {
     ansible_args=""
     playbooks=""
     from_playbook=""
+    # shellcheck disable=SC2034  # Read by ensure.sh
+    no_ssh_check=false
     _epa_past_separator=false
     _epa_expect=""
     for _epa_arg in "$@"; do
@@ -53,6 +57,10 @@ ensure_parse_args() {
         case "$_epa_arg" in
             --)
                 _epa_past_separator=true
+                ;;
+            --no-ssh-check)
+                # shellcheck disable=SC2034  # Read by ensure.sh
+                no_ssh_check=true
                 ;;
             --from | -e | --extra-vars | -t | --tags | --skip-tags | \
                 -l | --limit | -i | --inventory)

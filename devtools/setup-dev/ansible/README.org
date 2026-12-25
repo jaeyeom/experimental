@@ -38,6 +38,18 @@ For any other flag that takes a value, use the joined form
 ~--flag=value~, or the value is treated as a playbook name. Arguments
 after ~--~ are always playbook names.
 
+** Skipping SSH pre-checks
+
+~ensure.sh~ only checks for an SSH key and running ~ssh-agent~ when the
+selected playbooks import ~setup-ssh-key.yml~ or
+~setup-hub-client.yml~. Pass ~--no-ssh-check~ to skip that pre-check
+(for example, in headless or non-SSH runs); the flag is consumed by
+~ensure.sh~ and is not forwarded to ~ansible-playbook~:
+
+#+BEGIN_SRC bash
+./ensure.sh --no-ssh-check setup-hub-client
+#+END_SRC
+
 ** Resuming a failed run
 
 When a nested ~import_playbook~ fails, Ansible stops and ~ensure.sh~

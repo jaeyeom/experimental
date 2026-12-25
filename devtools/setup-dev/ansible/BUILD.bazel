@@ -84,6 +84,7 @@ sh_binary(
         "cache_expired.sh",
         "community_general.sh",
         "ensure_args.sh",
+        "ensure_ssh.sh",
         "herdr_skill_approve.sh",
         "playbook_resume.sh",
     ],
@@ -111,6 +112,22 @@ sh_test(
         "ensure.sh",
         "ensure_args.sh",
     ],
+)
+
+sh_test(
+    name = "ensure_ssh_test",
+    srcs = ["ensure_ssh_test.sh"],
+    data = [
+        "ansible_become.sh",
+        "cache_expired.sh",
+        "community_general.sh",
+        "ensure.sh",
+        "ensure_args.sh",
+        "ensure_ssh.sh",
+        "herdr_skill_approve.sh",
+        "playbook_resume.sh",
+        "session_id.sh",
+    ] + glob(["*.yml"]),
 )
 
 sh_test(
