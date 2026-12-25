@@ -102,6 +102,7 @@ files = [
     "codelab/proto/server_test.py",
     "scripts/strip_pr_html_comments.py",
     "scripts/strip_pr_html_comments_test.py",
+    "devtools/setup-dev/ansible/export_manifest.py",
     "devtools/linters/pylinters/src/pylinters",
     "devtools/linters/pylinters/tests",
     "tools/lint/bazel_go_files_test.py",

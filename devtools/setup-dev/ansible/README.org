@@ -75,6 +75,21 @@ Debian/Ubuntu, ~brew~ on macOS, ~pkg~ on Termux) and a few toolchains
 hours. Stamp files live in =$HOME/.cache/last_upgrade/=. Delete one
 to force that refresh on the next run.
 
+** Exporting and verifying tool manifests
+
+~export_manifest.py~ traverses a playbook's ~import_playbook~ graph
+and records each tool's resolved path, SHA-256, and ~--version~ line
+into deterministic JSON:
+
+#+BEGIN_SRC bash
+./export_manifest.py --output manifest.json profile-minimal
+./export_manifest.py --verify manifest.json
+#+END_SRC
+
+Pass ~--no-version~ to skip ~--version~ probing during export or
+version comparison during ~--verify~, and ~--ansible-dir DIR~ to
+inspect a different playbook directory.
+
 * Profiles (Qubes OS / Subset Installs)
 
 A profile is a curated subset of tools in a ~profile-*.yml~ file. It

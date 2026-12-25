@@ -1,5 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
-load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//devtools/linters/pylinters:py_entries.bzl", "py_entries_manifest")
@@ -394,6 +394,32 @@ test_suite(
     ] + [
         ":hub_setup_%s_test" % scenario.replace("-", "_")
         for scenario in HUB_ANSIBLE_SCENARIOS
+    ],
+)
+
+py_library(
+    name = "export_manifest_lib",
+    srcs = ["export_manifest.py"],
+    imports = ["."],
+)
+
+py_binary(
+    name = "export_manifest",
+    srcs = ["export_manifest.py"],
+    imports = ["."],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "export_manifest_test",
+    size = "small",
+    srcs = ["export_manifest_test.py"],
+    data = glob(["*.yml"]),
+    imports = ["."],
+    legacy_create_init = 0,
+    deps = [
+        ":export_manifest_lib",
+        "@pypi//pytest",
     ],
 )
 
