@@ -58,11 +58,66 @@ url_extension() {
     esac
 }
 
+# Check whether offline mode is enabled via VERIFIED_RUN_OFFLINE
+is_offline_default() {
+    case "${VERIFIED_RUN_OFFLINE:-}" in
+        1|true) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Get path to stored script by hash and extension
 get_stored_script() {
     _hash="$1"
     _ext="${2:-.sh}"
     echo "${SCRIPTS_DIR}/${_hash}${_ext}"
+}
+
+# Resolve cached script path by hash and extension, falling back to .sh
+resolve_cached_script() {
+    _rcs_hash="$1"
+    _rcs_ext="${2:-.sh}"
+    _rcs_path=$(get_stored_script "$_rcs_hash" "$_rcs_ext")
+    if [ -f "$_rcs_path" ]; then
+        printf '%s' "$_rcs_path"
+        return 0
+    fi
+    if [ "$_rcs_ext" != ".sh" ]; then
+        _rcs_fallback=$(get_stored_script "$_rcs_hash" ".sh")
+        if [ -f "$_rcs_fallback" ]; then
+            printf '%s' "$_rcs_fallback"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# Verify a URL's cached script offline without network access.
+# Sets OFFLINE_SCRIPT to the verified cached script path on success.
+verify_offline_script() {
+    _vos_url="$1"
+    OFFLINE_SCRIPT=""
+
+    _vos_stored_hash=$(get_stored_hash "$_vos_url")
+    if [ -z "$_vos_stored_hash" ]; then
+        echo "Error: Script not approved in offline cache: $_vos_url" >&2
+        return 1
+    fi
+
+    _vos_ext=$(url_extension "$_vos_url")
+    if ! OFFLINE_SCRIPT=$(resolve_cached_script "$_vos_stored_hash" "$_vos_ext"); then
+        echo "Error: cached script missing for $_vos_url (hash: $_vos_stored_hash)" >&2
+        return 1
+    fi
+
+    _vos_current_hash=$(compute_hash "$OFFLINE_SCRIPT")
+    if [ "$_vos_stored_hash" != "$_vos_current_hash" ]; then
+        OFFLINE_SCRIPT=""
+        echo "Error: cached script hash mismatch for $_vos_url (expected $_vos_stored_hash, got $_vos_current_hash)" >&2
+        return 1
+    fi
+
+    return 0
 }
 
 # Store approval: save script content and update index
@@ -224,11 +279,42 @@ cmd_review() {
 
 # Check command: exit 0 if approved with matching hash, 1 otherwise
 cmd_check() {
-    _cc_url="$1"
+    _cc_offline=false
+    if is_offline_default; then
+        _cc_offline=true
+    fi
+    _cc_url=""
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --offline)
+                _cc_offline=true
+                shift
+                ;;
+            -*)
+                echo "Unknown option: $1" >&2
+                exit 1
+                ;;
+            *)
+                if [ -z "$_cc_url" ]; then
+                    _cc_url="$1"
+                else
+                    echo "Unexpected argument: $1" >&2
+                    exit 1
+                fi
+                shift
+                ;;
+        esac
+    done
 
     if [ -z "$_cc_url" ]; then
-        echo "Usage: verified-run check <url>" >&2
+        echo "Usage: verified-run check [--offline] <url>" >&2
         exit 1
+    fi
+
+    if [ "$_cc_offline" = true ]; then
+        verify_offline_script "$_cc_url" || return 1
+        return 0
     fi
 
     init_cache
@@ -263,8 +349,11 @@ cmd_check() {
 # Exec command: run script only if hash matches
 cmd_exec() {
     _ce_interactive=false
+    _ce_offline=false
+    if is_offline_default; then
+        _ce_offline=true
+    fi
     _ce_url=""
-    _ce_args=""
 
     # Parse options
     while [ $# -gt 0 ]; do
@@ -273,9 +362,12 @@ cmd_exec() {
                 _ce_interactive=true
                 shift
                 ;;
+            --offline)
+                _ce_offline=true
+                shift
+                ;;
             --)
                 shift
-                _ce_args="$*"
                 break
                 ;;
             -*)
@@ -295,8 +387,23 @@ cmd_exec() {
     done
 
     if [ -z "$_ce_url" ]; then
-        echo "Usage: verified-run exec [--interactive] <url> [-- args...]" >&2
+        echo "Usage: verified-run exec [--offline] [--interactive] <url> [-- args...]" >&2
         exit 1
+    fi
+
+    if [ "$_ce_offline" = true ]; then
+        verify_offline_script "$_ce_url" || exit 1
+        _ce_ext=$(url_extension "$_ce_url")
+        _ce_temp_file=$(mktemp)
+        mv "$_ce_temp_file" "${_ce_temp_file}${_ce_ext}"
+        _ce_temp_file="${_ce_temp_file}${_ce_ext}"
+        # shellcheck disable=SC2064  # Intentional: expand $_ce_temp_file now to capture current value
+        trap "rm -f '$_ce_temp_file'" EXIT
+        cp "$OFFLINE_SCRIPT" "$_ce_temp_file"
+        chmod +x "$_ce_temp_file"
+        _ce_rc=0
+        "$_ce_temp_file" "$@" || _ce_rc=$?
+        exit "$_ce_rc"
     fi
 
     init_cache
@@ -319,8 +426,7 @@ cmd_exec() {
     if [ -n "$_ce_stored_hash" ] && [ "$_ce_stored_hash" = "$_ce_current_hash" ]; then
         # Approved and unchanged - execute
         chmod +x "$_ce_temp_file"
-        # shellcheck disable=SC2086
-        exec "$_ce_temp_file" $_ce_args
+        exec "$_ce_temp_file" "$@"
     fi
 
     # Not approved or content changed
@@ -359,8 +465,7 @@ cmd_exec() {
                 store_approval "$_ce_url" "$_ce_current_hash" "$_ce_temp_file"
                 echo "Script approved."
                 chmod +x "$_ce_temp_file"
-                # shellcheck disable=SC2086
-                exec "$_ce_temp_file" $_ce_args
+                exec "$_ce_temp_file" "$@"
                 ;;
             *)
                 echo "Script not approved. Aborting."
@@ -722,6 +827,10 @@ Commands:
 
 Options:
   --interactive   Allow on-the-fly approval during exec
+  --offline       Verify and run cached scripts without network access (check, exec)
+
+Environment:
+  VERIFIED_RUN_OFFLINE=1  Default to --offline mode for check and exec (also accepts true)
 
 Examples:
   # Review and approve a script
@@ -732,6 +841,9 @@ Examples:
 
   # Execute with arguments
   verified-run exec https://example.com/install.sh -- -y --prefix /usr/local
+
+  # Execute an approved script offline from local cache
+  verified-run exec --offline https://example.com/install.sh
 
   # Interactive execution (prompts for approval if needed)
   verified-run exec --interactive https://example.com/install.sh

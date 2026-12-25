@@ -128,7 +128,10 @@ A tool whose installer downloads a shell script must go through
 to run it after the upstream file changes. In ~packages_data.go~ the
 command looks like
 ~{{ playbook_dir }}/verified-run exec https://example.com/install.sh~.
-Do not add a new ~curl ... | bash~ installer.
+Do not add a new ~curl ... | bash~ installer. To verify or run
+previously approved scripts from the local cache without network
+access, pass ~--offline~ to ~check~ or ~exec~ (or set
+~VERIFIED_RUN_OFFLINE=1~).
 
 Then check syntax:
 
