@@ -223,6 +223,21 @@ sh_test(
 )
 
 sh_test(
+    name = "package_mirrors_test",
+    srcs = ["package_mirrors_test.sh"],
+    data = [
+        "ansible_test_env.sh",
+        "inventory.ini",
+        "setup-package-mirrors.yml",
+        "setup-shell-profile.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
     name = "slackwatch_skill_test",
     srcs = ["slackwatch_skill_test.sh"],
     # setup-slackwatch.yml imports other playbooks.
@@ -4525,6 +4540,20 @@ sh_test(
 )
 
 sh_test(
+    name = "setup-package-mirrors_syntax_test",
+    srcs = ["test_ansible_syntax.sh"],
+    args = ["setup-package-mirrors.yml"],
+    data = [
+        "setup-package-mirrors.yml",
+        "setup-shell-profile.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
     name = "setup-pass_syntax_test",
     srcs = ["test_ansible_syntax.sh"],
     args = ["setup-pass.yml"],
@@ -5670,6 +5699,7 @@ test_suite(
         ":setup-office-tools_syntax_test",
         ":setup-ops-tools_syntax_test",
         ":setup-org-lint-emacs_syntax_test",
+        ":setup-package-mirrors_syntax_test",
         ":setup-pass_syntax_test",
         ":setup-python-tools_syntax_test",
         ":setup-rust-tools_syntax_test",

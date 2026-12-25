@@ -1,0 +1,216 @@
+---
+# Opt-in package mirror configuration (jaeyeom/experimental#1308).
+#
+# Configures local or self-hosted proxy/mirror repositories for PyPI (pip & uv),
+# npm, Go, Cargo, Homebrew (macOS), and APT (Debian/Ubuntu). Every task is
+# strictly opt-in: when its variable is undefined or empty, the task is
+# skipped and no config files or parent directories are created.
+#
+# Configure per machine in ${XDG_CONFIG_HOME:-~/.config}/setup-dev/vars.yml
+# (outside the repository) or override per run with `-e`:
+#
+#   mirror_pypi_url: "https://pypi.example.com/simple"
+#   mirror_pypi_trusted_host: "pypi.example.com"          # optional
+#   mirror_npm_registry: "https://npm.example.com/"
+#   mirror_go_proxy: "https://goproxy.example.com,direct"
+#   mirror_go_sumdb: "off"                               # optional
+#   mirror_cargo_registry: "https://cargo.example.com/crates.io-index/"
+#   mirror_homebrew_bottle_domain: "https://brew.example.com/bottles"
+#   mirror_homebrew_api_domain: "https://brew.example.com/api"
+#   mirror_homebrew_no_auto_update: true
+#   mirror_apt_proxy: "http://apt.example.com:3142"
+#   mirror_apt_https_proxy: "http://apt.example.com:3142"  # optional; defaults to mirror_apt_proxy
+#
+# For Cargo, `sparse+` is prepended automatically if mirror_cargo_registry does
+# not already start with `sparse+`.
+#
+# Tags:
+#   package_mirrors_pypi      - pip and uv configuration
+#   package_mirrors_npm       - ~/.npmrc registry line
+#   package_mirrors_go        - GOPROXY / GOSUMDB in shell profile
+#   package_mirrors_cargo     - ~/.cargo/config.toml sparse mirror
+#   package_mirrors_homebrew  - HOMEBREW_* in shell profile (macOS only)
+#   package_mirrors_system    - /etc/apt/apt.conf.d/90setup-dev-mirror (become: yes)
+- import_playbook: setup-shell-profile.yml
+
+- name: Configure package manager mirrors
+  hosts: all
+  gather_facts: "{{ not (ansible_facts_preloaded | default(false) | bool) }}"
+  # The first file found is loaded. /dev/null keeps a missing vars file
+  # from failing the play.
+  vars_files:
+    - - "{{ (lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or (lookup('ansible.builtin.env', 'HOME') ~ '/.config')) ~ '/setup-dev/vars.yml' }}"
+      - /dev/null
+  vars:
+    package_mirrors_home: "{{ ansible_facts['env']['HOME'] }}"
+    package_mirrors_config_home: "{{ ansible_facts['env']['XDG_CONFIG_HOME'] | default(package_mirrors_home ~ '/.config', true) }}"
+    package_mirrors_pip_conf: "{{ package_mirrors_config_home }}/pip/pip.conf"
+    package_mirrors_uv_toml: "{{ package_mirrors_config_home }}/uv/uv.toml"
+    package_mirrors_npmrc: "{{ package_mirrors_home }}/.npmrc"
+    package_mirrors_cargo_config: "{{ package_mirrors_home }}/.cargo/config.toml"
+    package_mirrors_apt_conf: /etc/apt/apt.conf.d/90setup-dev-mirror
+  tasks:
+    - name: Include guard for setup-package-mirrors playbook
+      block:
+        - name: Stop early if the setup-package-mirrors playbook is already included
+          meta: end_play
+          when: setup_package_mirrors_playbook_imported is defined
+        - name: Ensure the setup-package-mirrors playbook is not included
+          set_fact:
+            setup_package_mirrors_playbook_imported: true
+          when: setup_package_mirrors_playbook_imported is not defined
+      tags: always
+
+    # --- PyPI (pip & uv) ---
+    - name: Ensure PyPI mirror config directories exist
+      ansible.builtin.file:
+        path: "{{ item | dirname }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ package_mirrors_pip_conf }}"
+        - "{{ package_mirrors_uv_toml }}"
+      when: mirror_pypi_url | default('', true) | trim | length > 0
+      tags: package_mirrors_pypi
+
+    - name: Configure pip PyPI mirror
+      ansible.builtin.copy:
+        dest: "{{ package_mirrors_pip_conf }}"
+        mode: "0644"
+        content: |
+          # Managed by setup-package-mirrors.yml
+          [global]
+          index-url = {{ mirror_pypi_url | default('', true) | trim }}
+          {% if mirror_pypi_trusted_host | default('', true) | trim | length > 0 %}
+          trusted-host = {{ mirror_pypi_trusted_host | default('', true) | trim }}
+          {% endif %}
+      when: mirror_pypi_url | default('', true) | trim | length > 0
+      tags: package_mirrors_pypi
+
+    - name: Configure uv PyPI mirror
+      ansible.builtin.copy:
+        dest: "{{ package_mirrors_uv_toml }}"
+        mode: "0644"
+        content: |
+          # Managed by setup-package-mirrors.yml
+          [[index]]
+          url = {{ (mirror_pypi_url | default('', true) | trim) | to_json }}
+          default = true
+      when: mirror_pypi_url | default('', true) | trim | length > 0
+      tags: package_mirrors_pypi
+
+    # --- npm ---
+    - name: Configure npm registry mirror
+      ansible.builtin.lineinfile:
+        path: "{{ package_mirrors_npmrc }}"
+        regexp: '^registry\s*='
+        line: "registry={{ mirror_npm_registry | default('', true) | trim }}"
+        create: true
+        mode: "0644"
+      when: mirror_npm_registry | default('', true) | trim | length > 0
+      tags: package_mirrors_npm
+
+    # --- Go ---
+    - name: Configure Go module proxy mirror in shell profile
+      ansible.builtin.blockinfile:
+        path: "{{ user_profile_path }}"
+        append_newline: true
+        prepend_newline: true
+        create: true
+        mode: "0644"
+        marker: "# {mark} Setup Go package mirrors"
+        block: |
+          export GOPROXY={{ (mirror_go_proxy | default('', true) | trim) | quote }}
+          {% if mirror_go_sumdb | default('', true) | trim | length > 0 %}
+          export GOSUMDB={{ (mirror_go_sumdb | default('', true) | trim) | quote }}
+          {% endif %}
+      when: mirror_go_proxy | default('', true) | trim | length > 0
+      tags: package_mirrors_go
+
+    # --- Cargo ---
+    - name: Ensure ~/.cargo directory exists for Cargo mirror config
+      ansible.builtin.file:
+        path: "{{ package_mirrors_cargo_config | dirname }}"
+        state: directory
+        mode: "0755"
+      when: mirror_cargo_registry | default('', true) | trim | length > 0
+      tags: package_mirrors_cargo
+
+    - name: Configure Cargo crates.io mirror
+      vars:
+        cargo_registry_raw: "{{ mirror_cargo_registry | default('', true) | trim }}"
+        cargo_registry_url: >-
+          {{
+            cargo_registry_raw
+            if cargo_registry_raw.startswith('sparse+')
+            else ('sparse+' ~ cargo_registry_raw)
+          }}
+      ansible.builtin.blockinfile:
+        path: "{{ package_mirrors_cargo_config }}"
+        append_newline: true
+        prepend_newline: true
+        create: true
+        mode: "0644"
+        marker: "# {mark} Setup Cargo crates.io mirror"
+        block: |
+          [source.crates-io]
+          replace-with = "mirror"
+
+          [source.mirror]
+          registry = {{ cargo_registry_url | to_json }}
+      when: mirror_cargo_registry | default('', true) | trim | length > 0
+      tags: package_mirrors_cargo
+
+    # --- Homebrew (macOS only) ---
+    - name: Configure Homebrew mirrors in shell profile on macOS
+      vars:
+        hb_bottle: "{{ mirror_homebrew_bottle_domain | default('', true) | trim }}"
+        hb_api: "{{ mirror_homebrew_api_domain | default('', true) | trim }}"
+        hb_no_auto: "{{ mirror_homebrew_no_auto_update | default(false, true) | bool }}"
+      ansible.builtin.blockinfile:
+        path: "{{ user_profile_path }}"
+        append_newline: true
+        prepend_newline: true
+        create: true
+        mode: "0644"
+        marker: "# {mark} Setup Homebrew mirrors"
+        block: |
+          {% if hb_bottle | length > 0 %}
+          export HOMEBREW_BOTTLE_DOMAIN={{ hb_bottle | quote }}
+          {% endif %}
+          {% if hb_api | length > 0 %}
+          export HOMEBREW_API_DOMAIN={{ hb_api | quote }}
+          {% endif %}
+          {% if hb_no_auto %}
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          {% endif %}
+      when:
+        - ansible_facts['os_family'] == "Darwin"
+        - (mirror_homebrew_bottle_domain | default('', true) | trim | length > 0) or
+          (mirror_homebrew_api_domain | default('', true) | trim | length > 0) or
+          (mirror_homebrew_no_auto_update | default(false, true) | bool)
+      tags: package_mirrors_homebrew
+
+    # --- APT (Debian/Ubuntu only) ---
+    - name: Configure APT proxy mirror
+      vars:
+        apt_http_proxy: "{{ mirror_apt_proxy | default('', true) | trim }}"
+        apt_https_proxy: "{{ mirror_apt_https_proxy | default(apt_http_proxy, true) | trim }}"
+      ansible.builtin.copy:
+        dest: "{{ package_mirrors_apt_conf }}"
+        mode: "0644"
+        content: |
+          // Managed by setup-package-mirrors.yml
+          {% if apt_http_proxy | length > 0 %}
+          Acquire::http::Proxy {{ apt_http_proxy | to_json }};
+          {% endif %}
+          {% if apt_https_proxy | length > 0 %}
+          Acquire::https::Proxy {{ apt_https_proxy | to_json }};
+          {% endif %}
+      become: yes
+      when:
+        - ansible_facts['env']['TERMUX_VERSION'] is not defined
+        - ansible_facts['os_family'] != "Darwin"
+        - (mirror_apt_proxy | default('', true) | trim | length > 0) or
+          (mirror_apt_https_proxy | default('', true) | trim | length > 0)
+      tags: package_mirrors_system

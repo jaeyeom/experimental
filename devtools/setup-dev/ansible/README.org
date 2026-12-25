@@ -126,13 +126,24 @@ repository and is optional. A playbook loads it with
 ~vars_files~ when it reads such a setting, and ~-e~ still overrides it
 for one run.
 
-| Variable                   | Playbook                | Effect                                                  |
-|----------------------------+-------------------------+---------------------------------------------------------|
-| ~chorong_ref~              | chorong Go playbooks    | git ref/tag for ~github.com/chorong-sh/chorong~ tools (default ~latest~)   |
-| ~experimental_ref~         | repo Go tool playbooks  | git ref/commit for ~github.com/jaeyeom/experimental~ tools (default ~main~) |
-| ~fork_keeper_cron_enabled~ | ~setup-fork-keeper.yml~ | ~true~ keeps the daily fork-keeper job                  |
-| ~fork_keeper_reviewer_cmd~ | ~setup-fork-keeper.yml~ | top-level ~reviewer_cmd~ in ~forks.json~ (default ~agy~; ~[]~ for standalone) |
-| ~hub_ssh_target~           | ~setup-hub-client.yml~  | required ssh target; see the hub doc                    |
+| Variable                          | Playbook                    | Effect                                                                                  |
+|-----------------------------------+-----------------------------+-----------------------------------------------------------------------------------------|
+| ~chorong_ref~                     | chorong Go playbooks        | git ref/tag for ~github.com/chorong-sh/chorong~ tools (default ~latest~)                |
+| ~experimental_ref~                | repo Go tool playbooks      | git ref/commit for ~github.com/jaeyeom/experimental~ tools (default ~main~)             |
+| ~fork_keeper_cron_enabled~        | ~setup-fork-keeper.yml~     | ~true~ keeps the daily fork-keeper job                                                  |
+| ~fork_keeper_reviewer_cmd~        | ~setup-fork-keeper.yml~     | top-level ~reviewer_cmd~ in ~forks.json~ (default ~agy~; ~[]~ for standalone)           |
+| ~hub_ssh_target~                  | ~setup-hub-client.yml~      | required ssh target; see the hub doc                                                    |
+| ~mirror_apt_https_proxy~          | ~setup-package-mirrors.yml~ | optional HTTPS APT proxy overriding ~mirror_apt_proxy~ (Debian/Ubuntu)                  |
+| ~mirror_apt_proxy~                | ~setup-package-mirrors.yml~ | HTTP (and default HTTPS) APT proxy in =/etc/apt/apt.conf.d/90setup-dev-mirror=          |
+| ~mirror_cargo_registry~           | ~setup-package-mirrors.yml~ | crates.io sparse mirror URL in =~/.cargo/config.toml= (adds ~sparse+~ if omitted)      |
+| ~mirror_go_proxy~                 | ~setup-package-mirrors.yml~ | ~GOPROXY~ exported in shell profile                                                     |
+| ~mirror_go_sumdb~                 | ~setup-package-mirrors.yml~ | optional ~GOSUMDB~ exported in shell profile when ~mirror_go_proxy~ is set              |
+| ~mirror_homebrew_api_domain~      | ~setup-package-mirrors.yml~ | ~HOMEBREW_API_DOMAIN~ exported in shell profile (macOS only)                            |
+| ~mirror_homebrew_bottle_domain~   | ~setup-package-mirrors.yml~ | ~HOMEBREW_BOTTLE_DOMAIN~ exported in shell profile (macOS only)                         |
+| ~mirror_homebrew_no_auto_update~  | ~setup-package-mirrors.yml~ | ~true~ exports ~HOMEBREW_NO_AUTO_UPDATE=1~ in shell profile (macOS only)                |
+| ~mirror_npm_registry~             | ~setup-package-mirrors.yml~ | npm ~registry=~ URL in =~/.npmrc=                                                       |
+| ~mirror_pypi_trusted_host~        | ~setup-package-mirrors.yml~ | optional ~trusted-host~ in =pip.conf= when ~mirror_pypi_url~ is set                     |
+| ~mirror_pypi_url~                 | ~setup-package-mirrors.yml~ | PyPI mirror URL for ~pip~ (=pip.conf=) and ~uv~ (=uv.toml=)                             |
 
 For example, on the machine that runs fork-keeper:
 
