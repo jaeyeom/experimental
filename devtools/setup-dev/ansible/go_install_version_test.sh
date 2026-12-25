@@ -186,6 +186,10 @@ env)
     ;;
 version)
     # go version -m <bin>
+    if [ -z "${FAKE_INSTALLED_VER:-}" ]; then
+        echo "usage: go version -m file" >&2
+        exit 2
+    fi
     printf '%s: %s\n' "$3" "${FAKE_INSTALLED_GO:-go1.27.4}"
     printf '\tpath\t%s\n' "${FAKE_MOD_PATH:-github.com/chorong-sh/chorong/decide/cmd/decide}"
     printf '\tmod\t%s\t%s\th1:fake=\n' "${FAKE_MOD_ROOT:-github.com/chorong-sh/chorong}" "${FAKE_INSTALLED_VER}"
@@ -505,6 +509,45 @@ if [ ! -e "${ANSIBLE_BIN_DIR}/goimports" ]; then
 	) &
 	PIDS="$PIDS $!"
 fi
+
+# Scenario 10: setup_dev_offline=true skips go list -m and go install when the
+# tool is already installed.
+(
+	setup_case s10
+	install_fake_bin decide
+	FAKE_INSTALLED_VER="v0.1.0" \
+	FAKE_INSTALLED_GO="go1.27.4" \
+	FAKE_TOOLCHAIN_GO="go1.27.4" \
+	FAKE_LATEST_VER="v0.2.0" \
+		run_pb -e setup_dev_offline=true "${SCRIPT_DIR}/decide.yml"
+	if grep -q '^go list ' "$GO_LOG"; then
+		cat "$GO_LOG" >&2
+		fail "decide.yml ran go list -m in offline mode when already installed"
+	fi
+	if grep -q '^INSTALL ' "$GO_LOG"; then
+		cat "$GO_LOG" >&2
+		fail "decide.yml ran go install in offline mode when already installed"
+	fi
+) &
+PIDS="$PIDS $!"
+
+# Scenario 11: setup_dev_offline=true still runs go install when the tool is
+# not installed so local GOPROXY mirrors can populate it.
+(
+	setup_case s11
+	FAKE_INSTALLED_VER="" \
+	FAKE_TOOLCHAIN_GO="go1.27.4" \
+		run_pb -e setup_dev_offline=true "${SCRIPT_DIR}/decide.yml"
+	if grep -q '^go list ' "$GO_LOG"; then
+		cat "$GO_LOG" >&2
+		fail "decide.yml ran go list -m in offline mode when not installed"
+	fi
+	grep -qxF 'INSTALL github.com/chorong-sh/chorong/decide/cmd/decide@latest' "$GO_LOG" || {
+		cat "$GO_LOG" >&2
+		fail "decide.yml did not run go install in offline mode when not installed"
+	}
+) &
+PIDS="$PIDS $!"
 
 # shellcheck disable=SC2086  # PIDS is space-separated integer PIDs.
 ansible_test_wait_pids $PIDS || exit 1

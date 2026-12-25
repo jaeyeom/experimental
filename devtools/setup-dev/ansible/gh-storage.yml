@@ -41,6 +41,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             gh_storage_module_path | length > 0 and
             (gh_storage_module_path == 'github.com/chorong-sh/chorong' or
             'github.com/chorong-sh/chorong'.startswith(gh_storage_module_path ~ '/'))
@@ -76,11 +77,14 @@
       register: gh_storage_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and gh_storage_installed.rc == 0)
 
     - name: Skip gh-storage upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping gh-storage: {{ (gh_storage_version_check.stdout | from_json).reason }}"
-      when: (gh_storage_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and gh_storage_installed.rc == 0) and
+        (gh_storage_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade gh-storage
       command: go install github.com/chorong-sh/chorong/gh-nudge/cmd/gh-storage@{{ chorong_ref | default('latest') }}
@@ -88,4 +92,6 @@
       until: gh_storage_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (gh_storage_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or gh_storage_installed.rc != 0) and
+        (gh_storage_version_check.stdout | from_json).action == 'install'

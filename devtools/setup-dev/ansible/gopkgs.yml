@@ -35,6 +35,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             gopkgs_module_path | length > 0 and
             (gopkgs_module_path == 'github.com/uudashr/gopkgs/v2/cmd/gopkgs' or
             'github.com/uudashr/gopkgs/v2/cmd/gopkgs'.startswith(gopkgs_module_path ~ '/'))
@@ -70,11 +71,14 @@
       register: gopkgs_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and gopkgs_installed.rc == 0)
 
     - name: Skip gopkgs upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping gopkgs: {{ (gopkgs_version_check.stdout | from_json).reason }}"
-      when: (gopkgs_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and gopkgs_installed.rc == 0) and
+        (gopkgs_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade gopkgs
       command: go install github.com/uudashr/gopkgs/v2/cmd/gopkgs@latest
@@ -82,4 +86,6 @@
       until: gopkgs_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (gopkgs_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or gopkgs_installed.rc != 0) and
+        (gopkgs_version_check.stdout | from_json).action == 'install'

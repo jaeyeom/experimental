@@ -51,6 +51,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 gitleaks_module_path | length > 0 and
                 (gitleaks_module_path == 'github.com/zricethezav/gitleaks/v8' or
                 'github.com/zricethezav/gitleaks/v8'.startswith(gitleaks_module_path ~ '/'))
@@ -86,11 +87,14 @@
           register: gitleaks_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and gitleaks_installed.rc == 0)
 
         - name: Skip gitleaks upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping gitleaks: {{ (gitleaks_version_check.stdout | from_json).reason }}"
-          when: (gitleaks_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and gitleaks_installed.rc == 0) and
+            (gitleaks_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade gitleaks
           command: go install github.com/zricethezav/gitleaks/v8@latest
@@ -98,7 +102,9 @@
           until: gitleaks_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (gitleaks_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or gitleaks_installed.rc != 0) and
+            (gitleaks_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Install gitleaks via go on Debian/Ubuntu
@@ -121,6 +127,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 gitleaks_module_path | length > 0 and
                 (gitleaks_module_path == 'github.com/zricethezav/gitleaks/v8' or
                 'github.com/zricethezav/gitleaks/v8'.startswith(gitleaks_module_path ~ '/'))
@@ -156,11 +163,14 @@
           register: gitleaks_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and gitleaks_installed.rc == 0)
 
         - name: Skip gitleaks upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping gitleaks: {{ (gitleaks_version_check.stdout | from_json).reason }}"
-          when: (gitleaks_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and gitleaks_installed.rc == 0) and
+            (gitleaks_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade gitleaks
           command: go install github.com/zricethezav/gitleaks/v8@latest
@@ -168,5 +178,7 @@
           until: gitleaks_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (gitleaks_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or gitleaks_installed.rc != 0) and
+            (gitleaks_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

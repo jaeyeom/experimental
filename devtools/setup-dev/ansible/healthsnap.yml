@@ -40,6 +40,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             healthsnap_module_path | length > 0 and
             (healthsnap_module_path == 'github.com/jaeyeom/experimental' or
             'github.com/jaeyeom/experimental'.startswith(healthsnap_module_path ~ '/'))
@@ -75,11 +76,14 @@
       register: healthsnap_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and healthsnap_installed.rc == 0)
 
     - name: Skip healthsnap upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping healthsnap: {{ (healthsnap_version_check.stdout | from_json).reason }}"
-      when: (healthsnap_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and healthsnap_installed.rc == 0) and
+        (healthsnap_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade healthsnap
       command: go install github.com/jaeyeom/experimental/devtools/healthsnap/cmd/healthsnap@{{ experimental_ref | default('main') }}
@@ -87,4 +91,6 @@
       until: healthsnap_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (healthsnap_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or healthsnap_installed.rc != 0) and
+        (healthsnap_version_check.stdout | from_json).action == 'install'

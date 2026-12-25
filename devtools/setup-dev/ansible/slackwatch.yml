@@ -40,6 +40,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             slackwatch_module_path | length > 0 and
             (slackwatch_module_path == 'github.com/jaeyeom/experimental' or
             'github.com/jaeyeom/experimental'.startswith(slackwatch_module_path ~ '/'))
@@ -75,11 +76,14 @@
       register: slackwatch_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and slackwatch_installed.rc == 0)
 
     - name: Skip slackwatch upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping slackwatch: {{ (slackwatch_version_check.stdout | from_json).reason }}"
-      when: (slackwatch_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and slackwatch_installed.rc == 0) and
+        (slackwatch_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade slackwatch
       command: go install github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch@{{ experimental_ref | default('main') }}
@@ -87,4 +91,6 @@
       until: slackwatch_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (slackwatch_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or slackwatch_installed.rc != 0) and
+        (slackwatch_version_check.stdout | from_json).action == 'install'

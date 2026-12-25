@@ -65,13 +65,15 @@
             github_release_owner: apple
             github_release_repo: pkl
             github_release_register: pkl_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and pkl_command_check.rc == 0)
 
         - name: Parse latest pkl version from GitHub response
           set_fact:
             pkl_latest_version: "{{ pkl_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and pkl_command_check.rc == 0)
 
         - name: Install/update pkl if outdated
           shell: |
             arch=$(uname -m) && os=$(uname -s | tr '[:upper:]' '[:lower:]') && if [ "$arch" = "x86_64" ]; then arch="amd64"; elif [ "$arch" = "arm64" ]; then arch="aarch64"; fi && curl -L -o ~/.local/bin/pkl "https://github.com/apple/pkl/releases/download/{{ pkl_latest_release.json.tag_name }}/pkl-${os}-${arch}" && chmod +x ~/.local/bin/pkl
-          when: pkl_installed_version != pkl_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and pkl_command_check.rc == 0) and pkl_installed_version != pkl_latest_version
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

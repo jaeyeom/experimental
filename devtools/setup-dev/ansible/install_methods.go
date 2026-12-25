@@ -99,7 +99,7 @@ func (b BrewInstallMethod) RenderSetupTasks(command string) string {
       community.general.homebrew_tap:
         name: ` + b.Tap + `
         state: present
-      when: ansible_facts['os_family'] == "Darwin"
+      when: ansible_facts['os_family'] == "Darwin" and not (setup_dev_offline | default(false) | bool)
 
 `
 }
@@ -236,7 +236,7 @@ func (p PipInstallMethod) RenderInstallTask(command string) string {
 	return `    - name: Ensure if ` + command + ` is installed
       ansible.builtin.pip:
         name: ` + p.Name + `
-        state: latest`
+        state: "{{ 'present' if (setup_dev_offline | default(false) | bool) else 'latest' }}"`
 }
 
 func (p PipInstallMethod) RenderBlockInstallTask(command string) string {
@@ -353,6 +353,7 @@ func (g GoInstallMethod) RenderInstallTask(command string) string {
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             ` + commandID + `_module_path | length > 0 and
             (` + commandID + `_module_path == '` + targetMod + `' or
             '` + targetMod + `'.startswith(` + commandID + `_module_path ~ '/'))
@@ -388,11 +389,14 @@ func (g GoInstallMethod) RenderInstallTask(command string) string {
       register: ` + commandID + `_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and ` + commandID + `_installed.rc == 0)
 
     - name: Skip ` + command + ` upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping ` + command + `: {{ (` + commandID + `_version_check.stdout | from_json).reason }}"
-      when: (` + commandID + `_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and ` + commandID + `_installed.rc == 0) and
+        (` + commandID + `_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade ` + command + `
       command: go install ` + pkg + `@` + ref + `
@@ -400,7 +404,9 @@ func (g GoInstallMethod) RenderInstallTask(command string) string {
       until: ` + commandID + `_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (` + commandID + `_version_check.stdout | from_json).action == 'install'`
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or ` + commandID + `_installed.rc != 0) and
+        (` + commandID + `_version_check.stdout | from_json).action == 'install'`
 }
 
 func (g GoInstallMethod) RenderBlockInstallTask(command string) string {
@@ -505,7 +511,7 @@ func (c CargoInstallMethod) RenderInstallTask(command string) string {
       command: ` + updateCmd + `
       register: ` + commandID + `_update_result
       changed_when: "` + commandID + `_update_result.stdout is search('Overall updated [1-9]')"
-      when: ` + commandID + `_installed.rc == 0
+      when: ` + commandID + `_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)
       vars:
         cargo_base_env:
           PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"
@@ -650,8 +656,8 @@ func (u UbuntuPkgInstallMethod) RenderSetupTasks(command string) string {
       apt_repository:
         repo: "` + u.PPA + `"
         state: present
-        update_cache: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu"
+        update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu" and not (setup_dev_offline | default(false) | bool)
       become: yes
 
 `
@@ -702,7 +708,7 @@ func (d DebianPkgInstallMethod) RenderSetupTasks(_ string) string {
           - non-free-firmware
         enabled: true
         state: present
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Debian"
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Debian" and not (setup_dev_offline | default(false) | bool)
       become: yes
       ignore_errors: yes
 
@@ -819,8 +825,18 @@ func githubReleaseCacheKey(releaseURL string) string {
 }
 
 func renderGitHubReleaseInfoTasks(commandName, releaseURL, registerVar string) string {
+	return renderGitHubReleaseInfoTasksWithWhen(commandName, releaseURL, registerVar, "")
+}
+
+func renderGitHubReleaseInfoTasksWithWhen(commandName, releaseURL, registerVar, whenExpr string) string {
 	cacheKey := githubReleaseCacheKey(releaseURL)
 	if cacheKey == "" {
+		whenLine := ""
+		failWhen := registerVar + `.status | default(0) != 200`
+		if whenExpr != "" {
+			whenLine = "\n          when: " + whenExpr
+			failWhen = "(" + whenExpr + ") and " + failWhen
+		}
 		return `        - name: Get latest available ` + commandName + ` version from GitHub
           uri:
             url: ` + releaseURL + `
@@ -835,7 +851,7 @@ func renderGitHubReleaseInfoTasks(commandName, releaseURL, registerVar string) s
             (` + registerVar + `.status == 403 and
              (` + registerVar + `.x_ratelimit_remaining | default('1') | string) != '0')
           retries: 3
-          delay: 120
+          delay: 120` + whenLine + `
 
         - name: Fail if ` + commandName + ` version fetch failed
           ansible.builtin.fail:
@@ -849,23 +865,28 @@ func renderGitHubReleaseInfoTasks(commandName, releaseURL, registerVar string) s
               {% if ` + registerVar + `.status | default(0) == 403 and (` + registerVar + `.x_ratelimit_remaining | default('1') | string) == '0' %}
               Rate limit exceeded after retries. Please try again later or set GITHUB_TOKEN environment variable.
               {% endif %}
-          when: ` + registerVar + `.status | default(0) != 200`
+          when: ` + failWhen
 	}
 	owner, repo, _ := strings.Cut(cacheKey, "__")
 
+	whenLine := ""
+	if whenExpr != "" {
+		whenLine = "\n          when: " + whenExpr
+	}
 	return `        - name: Get latest available ` + commandName + ` version from GitHub
           ansible.builtin.include_tasks: tasks/github-release-info.yml
           vars:
             github_release_name: ` + commandName + `
             github_release_owner: ` + owner + `
             github_release_repo: ` + repo + `
-            github_release_register: ` + registerVar
+            github_release_register: ` + registerVar + whenLine
 }
 
 func (s ShellInstallMethod) RenderInstallTask(command string) string {
 	commandID := strings.ReplaceAll(command, "-", "_")
 
 	if s.VersionCommand != "" && s.LatestVersionURL != "" {
+		offlineSkipWhen := "not ((setup_dev_offline | default(false) | bool) and " + commandID + "_command_check.rc == 0)"
 		return `    - name: Ensure ` + command + ` is present
       block:
         - name: Check if ` + command + ` is installed
@@ -891,16 +912,17 @@ func (s ShellInstallMethod) RenderInstallTask(command string) string {
             ` + commandID + `_installed_version: "0.0.0"
           when: ` + commandID + `_command_check.rc != 0
 
-` + renderGitHubReleaseInfoTasks(command, s.LatestVersionURL, commandID+`_latest_release`) + `
+` + renderGitHubReleaseInfoTasksWithWhen(command, s.LatestVersionURL, commandID+`_latest_release`, offlineSkipWhen) + `
 
         - name: Parse latest ` + command + ` version from GitHub response
           set_fact:
             ` + commandID + `_latest_version: "{{ ` + commandID + `_latest_release.json.` + s.LatestVersionPath + ` | regex_replace('^v', '') }}"
+          when: ` + offlineSkipWhen + `
 
         - name: Install/update ` + command + ` if outdated
           shell: |
 ` + indent(strings.Trim(s.InstallCommand, "\n"), 12) + `
-          when: ` + commandID + `_installed_version != ` + commandID + `_latest_version` + s.renderBecome() + s.renderEnvironment()
+          when: ` + offlineSkipWhen + ` and ` + commandID + `_installed_version != ` + commandID + `_latest_version` + s.renderBecome() + s.renderEnvironment()
 	}
 
 	return `    - name: Ensure ` + command + ` is present
@@ -960,7 +982,7 @@ func (g GhExtensionInstallMethod) RenderInstallTask(command string) string {
 
     - name: Upgrade ` + command + ` extension
       command: gh extension upgrade ` + extName + `
-      when: ` + commandID + `_installed.rc == 0`
+      when: ` + commandID + `_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)`
 }
 
 func (g GhExtensionInstallMethod) RenderBlockInstallTask(command string) string {
@@ -1066,7 +1088,7 @@ func (a AptRepoInstallMethod) RenderSetupTasks(command string) string {
         dest: /tmp/` + command + `-repo.gpg
         mode: '0644'
       become: yes
-      when: ` + when + ` and not ` + commandID + `_gpg_key.stat.exists
+      when: ` + when + ` and not ` + commandID + `_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Dearmor and install GPG key for ` + command + `
       ansible.builtin.shell: |
@@ -1074,7 +1096,7 @@ func (a AptRepoInstallMethod) RenderSetupTasks(command string) string {
       args:
         creates: ` + a.GPGKeyPath + `
       become: yes
-      when: ` + when + ` and not ` + commandID + `_gpg_key.stat.exists
+      when: ` + when + ` and not ` + commandID + `_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Add apt repository for ` + command + `
       ansible.builtin.deb822_repository:
@@ -1087,7 +1109,7 @@ func (a AptRepoInstallMethod) RenderSetupTasks(command string) string {
         enabled: true
         state: present
       become: yes
-      when: ` + when + `
+      when: ` + when + ` and (` + commandID + `_gpg_key.stat.exists or not (setup_dev_offline | default(false) | bool))
 `
 
 	if repoName != command {
@@ -1114,7 +1136,7 @@ func (a AptRepoInstallMethod) RenderInstallTask(command string) string {
           ansible.builtin.apt:
             name: ` + a.Name + `
             state: present
-            update_cache: yes
+            update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"
           become: yes`
 }
 

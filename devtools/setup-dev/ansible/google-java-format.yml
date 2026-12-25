@@ -66,10 +66,12 @@
             github_release_owner: google
             github_release_repo: google-java-format
             github_release_register: google_java_format_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and google_java_format_command_check.rc == 0)
 
         - name: Parse latest google-java-format version from GitHub response
           set_fact:
             google_java_format_latest_version: "{{ google_java_format_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and google_java_format_command_check.rc == 0)
 
         - name: Install/update google-java-format if outdated
           shell: |
@@ -80,5 +82,5 @@
             exec java -jar "$(dirname "$0")/google-java-format-all-deps.jar" "$@"
             WRAPPER
             chmod +x {{ user_bin_directory }}/google-java-format
-          when: google_java_format_installed_version != google_java_format_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and google_java_format_command_check.rc == 0) and google_java_format_installed_version != google_java_format_latest_version
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

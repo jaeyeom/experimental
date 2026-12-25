@@ -20,7 +20,7 @@
       community.general.homebrew_tap:
         name: d12frosted/emacs-plus
         state: present
-      when: ansible_facts['os_family'] == "Darwin"
+      when: ansible_facts['os_family'] == "Darwin" and not (setup_dev_offline | default(false) | bool)
 
 
 
@@ -62,7 +62,7 @@
           - non-free-firmware
         enabled: true
         state: present
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Debian"
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Debian" and not (setup_dev_offline | default(false) | bool)
       become: yes
       ignore_errors: yes
 
@@ -93,7 +93,7 @@
         dest: /tmp/emacs-repo.gpg
         mode: '0644'
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu" and not emacs_gpg_key.stat.exists
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu" and not emacs_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Dearmor and install GPG key for emacs
       ansible.builtin.shell: |
@@ -101,7 +101,7 @@
       args:
         creates: /etc/apt/keyrings/ubuntuhandbook1-emacs-ppa.gpg
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu" and not emacs_gpg_key.stat.exists
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu" and not emacs_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Add apt repository for emacs
       ansible.builtin.deb822_repository:
@@ -115,7 +115,7 @@
         enabled: true
         state: present
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu"
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu" and (emacs_gpg_key.stat.exists or not (setup_dev_offline | default(false) | bool))
 
 
 
@@ -129,7 +129,7 @@
           ansible.builtin.apt:
             name: emacs
             state: present
-            update_cache: yes
+            update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"
           become: yes
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and ansible_facts['distribution'] == "Ubuntu"
 

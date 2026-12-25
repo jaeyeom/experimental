@@ -48,6 +48,7 @@ assert_eq "empty flags" "$(trim "$flags")" ""
 assert_eq "empty argv" "$(ansible_argv)" ""
 assert_eq "empty from" "$from_playbook" ""
 assert_eq "default no_ssh_check" "$no_ssh_check" "false"
+assert_eq "default offline_mode" "$offline_mode" "false"
 
 # --- Playbooks and plain flags ---
 ensure_parse_args --check -v all emacs
@@ -128,6 +129,27 @@ assert_eq "no_ssh_check combined from" "$from_playbook" "setup-git"
 assert_eq "no_ssh_check combined playbooks" "$(trim "$playbooks")" "all"
 assert_eq "no_ssh_check combined flags" "$(trim "$flags")" "--check"
 assert_eq "no_ssh_check combined argv" "$(ansible_argv)" "[--check][-e][foo=bar]"
+
+# --- -- is respected for --offline ---
+ensure_parse_args -- --offline all
+assert_eq "separator offline_mode" "$offline_mode" "false"
+assert_eq "separator offline_mode playbooks" "$(trim "$playbooks")" "--offline all"
+assert_eq "separator offline_mode argv" "$(ansible_argv)" ""
+
+# --- --offline is consumed and not forwarded ---
+ensure_parse_args --offline rg
+assert_eq "offline_mode true" "$offline_mode" "true"
+assert_eq "offline_mode playbooks" "$(trim "$playbooks")" "rg"
+assert_eq "offline_mode flags" "$(trim "$flags")" ""
+assert_eq "offline_mode argv" "$(ansible_argv)" ""
+
+ensure_parse_args --check --offline --no-ssh-check -e foo=bar --from setup-git -- all
+assert_eq "offline_mode combined offline" "$offline_mode" "true"
+assert_eq "offline_mode combined ssh" "$no_ssh_check" "true"
+assert_eq "offline_mode combined from" "$from_playbook" "setup-git"
+assert_eq "offline_mode combined playbooks" "$(trim "$playbooks")" "all"
+assert_eq "offline_mode combined flags" "$(trim "$flags")" "--check"
+assert_eq "offline_mode combined argv" "$(ansible_argv)" "[--check][-e][foo=bar]"
 
 # --- Missing values are errors ---
 if ensure_parse_args all -e 2>/dev/null; then

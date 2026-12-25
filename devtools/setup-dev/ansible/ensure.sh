@@ -81,7 +81,7 @@ ANSIBLE_GALAXY_CACHE="$CACHE_DIR/ansible-galaxy-collection"
 #   ./ensure.sh -e foo=bar -e 'msg="hello world"' --tags setup all
 # For any other flag that takes a value, use --flag=value, or the value is
 # treated as a playbook name. Arguments after -- are always playbooks.
-# --from and --no-ssh-check are consumed here (not passed to ansible-playbook).
+# --from, --no-ssh-check, and --offline are consumed here (not passed to ansible-playbook).
 # --from starts at the leaf playbook file's include-guard (first play) so
 # that file's import_playbook lines still run:
 #   ./ensure.sh --from setup-git -- all
@@ -90,6 +90,14 @@ ensure_parse_args "$@" || exit 1
 # pre_approve_urls never see flag values.
 # shellcheck disable=SC2086,SC2154  # Intentional word splitting; playbooks is set by ensure_parse_args
 set -- $playbooks
+
+# In offline mode, keep verified-run offline for both pre-approval checks and
+# in-playbook exec calls, and tell generated playbooks to skip network upgrades.
+# shellcheck disable=SC2154  # offline_mode is set by ensure_parse_args
+if [ "$offline_mode" = true ]; then
+    export VERIFIED_RUN_OFFLINE=1
+    ensure_args_append -e setup_dev_offline=true
+fi
 
 # Detect OS
 OS="$(uname -s)"
@@ -137,7 +145,13 @@ pre_approve_urls() {
 
     # shellcheck disable=SC2086  # Intentional word splitting — URLs never contain spaces
     for _pa_url in $_pa_urls; do
-        if ! "$_pa_script_dir/verified-run" check "$_pa_url" 2>/dev/null; then
+        if [ "$offline_mode" = true ]; then
+            if ! "$_pa_script_dir/verified-run" check --offline "$_pa_url"; then
+                echo "Error: Script is not available in the offline cache: $_pa_url" >&2
+                echo "Approve it online first (without --offline) and retry." >&2
+                return 1
+            fi
+        elif ! "$_pa_script_dir/verified-run" check "$_pa_url" 2>/dev/null; then
             echo "Script needs approval: $_pa_url"
             "$_pa_script_dir/verified-run" review "$_pa_url"
         fi
@@ -241,26 +255,30 @@ if [ -n "$TERMUX_VERSION" ]; then
     # /data/.ansible/tmp, so we need to set it to a writable directory.
     export ANSIBLE_REMOTE_TEMP="$HOME/.ansible/tmp"
 
-    # Upgrading pkg is necessary to avoid issues on Termux. Instead of handling
-    # that in Ansible, we do it here.
-    # Only upgrade if not done in the last 24 hours
-    if cache_expired "$PKG_CACHE"; then
-        pkg upgrade -y
-        pkg install -y rust python-pip python-cryptography
-        touch "$PKG_CACHE"
-    fi
+    if [ "$offline_mode" = true ]; then
+        echo "Offline mode: skipping Termux pkg upgrade and package bootstrap."
+    else
+        # Upgrading pkg is necessary to avoid issues on Termux. Instead of handling
+        # that in Ansible, we do it here.
+        # Only upgrade if not done in the last 24 hours
+        if cache_expired "$PKG_CACHE"; then
+            pkg upgrade -y
+            pkg install -y rust python-pip python-cryptography
+            touch "$PKG_CACHE"
+        fi
 
-    if ! command -v rustc >/dev/null 2>&1; then
-        echo "Installing Rust..."
-        pkg install -y rust
-    fi
-    if ! command -v pip >/dev/null 2>&1; then
-        echo "Installing pip..."
-        pkg install -y python-pip
-    fi
-    if ! python -c "import cryptography" >/dev/null 2>&1; then
-        echo "Installing python-cryptography..."
-        pkg install -y python-cryptography
+        if ! command -v rustc >/dev/null 2>&1; then
+            echo "Installing Rust..."
+            pkg install -y rust
+        fi
+        if ! command -v pip >/dev/null 2>&1; then
+            echo "Installing pip..."
+            pkg install -y python-pip
+        fi
+        if ! python -c "import cryptography" >/dev/null 2>&1; then
+            echo "Installing python-cryptography..."
+            pkg install -y python-cryptography
+        fi
     fi
 
     # Termux's CPython is built without the grp C extension because
@@ -473,137 +491,145 @@ STUBEOF
     fi
 
     # Install necessary packages for Ansible and also install ansible.
-    if cache_expired "$PIP_CACHE"; then
+    if [ "$offline_mode" != true ] && cache_expired "$PIP_CACHE"; then
         pip install -U ansible
     fi
 elif [ "$OS" = "Darwin" ]; then
-    # Check if Homebrew is installed
-    if ! command -v brew >/dev/null 2>&1; then
-        echo "Installing Homebrew..."
-        BREW_URL="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
-        SCRIPT_DIR="$(dirname "$0")"
+    if [ "$offline_mode" = true ]; then
+        echo "Offline mode: skipping Homebrew bootstrap, update, upgrade, and package installs."
+    else
+        # Check if Homebrew is installed
+        if ! command -v brew >/dev/null 2>&1; then
+            echo "Installing Homebrew..."
+            BREW_URL="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+            SCRIPT_DIR="$(dirname "$0")"
 
-        # Use verified-run with interactive mode for on-the-fly approval
-        if ! "$SCRIPT_DIR/verified-run" exec --interactive "$BREW_URL"; then
-            echo "Homebrew installation cancelled or failed."
-            exit 1
-        fi
-
-        # Add Homebrew to PATH based on chip architecture
-        if [ "$(uname -m)" = "arm64" ]; then
-            # For Apple Silicon Macs
-            # shellcheck disable=SC2016  # Single quotes intentional - write literal string to .zprofile
-            echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> "$HOME/.zprofile"
-            eval "$(/opt/homebrew/bin/brew shellenv)"
-        else
-            # For Intel Macs
-            # shellcheck disable=SC2016  # Single quotes intentional - write literal string to .zprofile
-            echo 'eval "$(/usr/local/bin/brew shellenv)"' >> "$HOME/.zprofile"
-            eval "$(/usr/local/bin/brew shellenv)"
-        fi
-    fi
-
-    # Update Homebrew
-    # Only update if not done in the last 24 hours
-    if cache_expired "$BREW_CACHE"; then
-        echo "Updating Homebrew..."
-        # Homebrew 7 asks [y/n] before upgrading. --no-ask skips that prompt.
-        brew update && brew upgrade --no-ask
-        touch "$BREW_CACHE"
-    fi
-
-    # Install Ansible if not already installed
-    if ! command -v ansible >/dev/null 2>&1; then
-        echo "Installing Ansible..."
-        brew install ansible
-    fi
-
-    # Install python-packaging if not already installed
-    if ! python -c "import packaging" >/dev/null 2>&1; then
-        echo "Installing python-packaging..."
-        brew install python-packaging
-    fi
-else
-    # Detect whether we can use sudo for system package operations
-    CAN_SUDO=false
-    if [ "$(id -u)" -eq 0 ]; then
-        CAN_SUDO=true
-    elif command -v sudo >/dev/null 2>&1; then
-        if sudo -n true 2>/dev/null; then
-            CAN_SUDO=true
-        elif [ -t 0 ]; then
-            # Interactive terminal: prompt the user for password
-            echo "sudo access is needed for system package operations."
-            if sudo -v; then
-                CAN_SUDO=true
-            fi
-        fi
-    fi
-    if [ "$CAN_SUDO" = false ]; then
-        echo "Warning: sudo is not available. System package operations will be skipped."
-    fi
-
-    # Check if we're on a Debian/Ubuntu system and handle nala
-    if [ "$CAN_SUDO" = true ] && command -v apt >/dev/null 2>&1; then
-        # Check if nala is installed, install if not
-        if ! command -v nala >/dev/null 2>&1; then
-            echo "Installing nala..."
-            sudo apt update
-            sudo apt install -y nala
-        fi
-
-        # Upgrade packages with nala
-        # Only upgrade if not done in the last 24 hours
-        if cache_expired "$NALA_CACHE"; then
-            echo "Upgrading packages with nala..."
-            sudo nala upgrade -y
-            touch "$NALA_CACHE"
-        fi
-    fi
-
-    # Install Ansible if not already installed on Linux systems
-    if ! command -v ansible >/dev/null 2>&1; then
-        echo "Installing Ansible..."
-        if [ "$CAN_SUDO" = true ]; then
-            if command -v nala >/dev/null 2>&1; then
-                sudo nala install -y ansible
-            elif command -v apt >/dev/null 2>&1; then
-                sudo apt update
-                sudo apt install -y ansible
-            elif command -v yum >/dev/null 2>&1; then
-                sudo yum install -y epel-release
-                sudo yum install -y ansible
-            elif command -v dnf >/dev/null 2>&1; then
-                sudo dnf install -y ansible
-            else
-                echo "Unable to install Ansible - unsupported package manager"
+            # Use verified-run with interactive mode for on-the-fly approval
+            if ! "$SCRIPT_DIR/verified-run" exec --interactive "$BREW_URL"; then
+                echo "Homebrew installation cancelled or failed."
                 exit 1
             fi
-        elif command -v pip >/dev/null 2>&1; then
-            pip install --user ansible
-        elif command -v pip3 >/dev/null 2>&1; then
-            pip3 install --user ansible
-        else
-            echo "Error: Cannot install Ansible. No sudo access and no pip/pip3 available." >&2
-            echo "Please install Ansible manually (e.g., 'pip install --user ansible')." >&2
-            exit 1
+
+            # Add Homebrew to PATH based on chip architecture
+            if [ "$(uname -m)" = "arm64" ]; then
+                # For Apple Silicon Macs
+                # shellcheck disable=SC2016  # Single quotes intentional - write literal string to .zprofile
+                echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> "$HOME/.zprofile"
+                eval "$(/opt/homebrew/bin/brew shellenv)"
+            else
+                # For Intel Macs
+                # shellcheck disable=SC2016  # Single quotes intentional - write literal string to .zprofile
+                echo 'eval "$(/usr/local/bin/brew shellenv)"' >> "$HOME/.zprofile"
+                eval "$(/usr/local/bin/brew shellenv)"
+            fi
+        fi
+
+        # Update Homebrew
+        # Only update if not done in the last 24 hours
+        if cache_expired "$BREW_CACHE"; then
+            echo "Updating Homebrew..."
+            # Homebrew 7 asks [y/n] before upgrading. --no-ask skips that prompt.
+            brew update && brew upgrade --no-ask
+            touch "$BREW_CACHE"
+        fi
+
+        # Install Ansible if not already installed
+        if ! command -v ansible >/dev/null 2>&1; then
+            echo "Installing Ansible..."
+            brew install ansible
+        fi
+
+        # Install python-packaging if not already installed
+        if ! python -c "import packaging" >/dev/null 2>&1; then
+            echo "Installing python-packaging..."
+            brew install python-packaging
         fi
     fi
-
-    # python3-debian is required by ansible.builtin.deb822_repository at
-    # runtime (the module probes /usr/bin/python3 for the debian library).
-    if command -v apt >/dev/null 2>&1; then
-        if ! dpkg -s python3-debian >/dev/null 2>&1; then
-            if [ "$CAN_SUDO" = true ]; then
-                echo "Installing python3-debian (required by deb822_repository)..."
-                if command -v nala >/dev/null 2>&1; then
-                    sudo nala install -y python3-debian
-                else
-                    sudo apt install -y python3-debian
+else
+    if [ "$offline_mode" = true ]; then
+        echo "Offline mode: skipping system package upgrades and Ansible/python3-debian installation."
+    else
+        # Detect whether we can use sudo for system package operations
+        CAN_SUDO=false
+        if [ "$(id -u)" -eq 0 ]; then
+            CAN_SUDO=true
+        elif command -v sudo >/dev/null 2>&1; then
+            if sudo -n true 2>/dev/null; then
+                CAN_SUDO=true
+            elif [ -t 0 ]; then
+                # Interactive terminal: prompt the user for password
+                echo "sudo access is needed for system package operations."
+                if sudo -v; then
+                    CAN_SUDO=true
                 fi
+            fi
+        fi
+        if [ "$CAN_SUDO" = false ]; then
+            echo "Warning: sudo is not available. System package operations will be skipped."
+        fi
+
+        # Check if we're on a Debian/Ubuntu system and handle nala
+        if [ "$CAN_SUDO" = true ] && command -v apt >/dev/null 2>&1; then
+            # Check if nala is installed, install if not
+            if ! command -v nala >/dev/null 2>&1; then
+                echo "Installing nala..."
+                sudo apt update
+                sudo apt install -y nala
+            fi
+
+            # Upgrade packages with nala
+            # Only upgrade if not done in the last 24 hours
+            if cache_expired "$NALA_CACHE"; then
+                echo "Upgrading packages with nala..."
+                sudo nala upgrade -y
+                touch "$NALA_CACHE"
+            fi
+        fi
+
+        # Install Ansible if not already installed on Linux systems
+        if ! command -v ansible >/dev/null 2>&1; then
+            echo "Installing Ansible..."
+            if [ "$CAN_SUDO" = true ]; then
+                if command -v nala >/dev/null 2>&1; then
+                    sudo nala install -y ansible
+                elif command -v apt >/dev/null 2>&1; then
+                    sudo apt update
+                    sudo apt install -y ansible
+                elif command -v yum >/dev/null 2>&1; then
+                    sudo yum install -y epel-release
+                    sudo yum install -y ansible
+                elif command -v dnf >/dev/null 2>&1; then
+                    sudo dnf install -y ansible
+                else
+                    echo "Unable to install Ansible - unsupported package manager"
+                    exit 1
+                fi
+            elif command -v pip >/dev/null 2>&1; then
+                pip install --user ansible
+            elif command -v pip3 >/dev/null 2>&1; then
+                pip3 install --user ansible
             else
-                echo "Warning: python3-debian is not installed and sudo is unavailable."
-                echo "  Playbooks using deb822_repository may fail until it is installed."
+                echo "Error: Cannot install Ansible. No sudo access and no pip/pip3 available." >&2
+                echo "Please install Ansible manually (e.g., 'pip install --user ansible')." >&2
+                exit 1
+            fi
+        fi
+
+        # python3-debian is required by ansible.builtin.deb822_repository at
+        # runtime (the module probes /usr/bin/python3 for the debian library).
+        if command -v apt >/dev/null 2>&1; then
+            if ! dpkg -s python3-debian >/dev/null 2>&1; then
+                if [ "$CAN_SUDO" = true ]; then
+                    echo "Installing python3-debian (required by deb822_repository)..."
+                    if command -v nala >/dev/null 2>&1; then
+                        sudo nala install -y python3-debian
+                    else
+                        sudo apt install -y python3-debian
+                    fi
+                else
+                    echo "Warning: python3-debian is not installed and sudo is unavailable."
+                    echo "  Playbooks using deb822_repository may fail until it is installed."
+                fi
             fi
         fi
     fi
@@ -660,6 +686,16 @@ pip_install_ansible_user() {
 ANSIBLE_WAS_UPGRADED=false
 if ansible_core_too_old; then
     _cur=$(ansible --version 2>/dev/null | head -n 1 || echo "not installed")
+    if [ "$offline_mode" = true ]; then
+        if ! command -v ansible >/dev/null 2>&1; then
+            echo "Error: Ansible is not installed and cannot be installed in --offline mode." >&2
+        else
+            echo "Error: Ansible is too old for this project in --offline mode (need ansible-core >= 2.15)." >&2
+            echo "  Current: $_cur" >&2
+        fi
+        echo "Install ansible-core >= 2.15 while online (without --offline) and retry." >&2
+        exit 1
+    fi
     echo "Ansible is too old for this project (need ansible-core >= 2.15)."
     echo "  Current: $_cur"
     echo "Upgrading Ansible via pip (user install)..."
@@ -696,7 +732,7 @@ fi
 
 # Update rustup if installed (upgrades rust toolchain and all components)
 # Only update if not done in the last 24 hours
-if command -v rustup >/dev/null 2>&1; then
+if [ "$offline_mode" != true ] && command -v rustup >/dev/null 2>&1; then
     if cache_expired "$RUSTUP_CACHE"; then
         echo "Updating Rust toolchain via rustup..."
         rustup update
@@ -741,7 +777,9 @@ if [ -d "$USER_COMMUNITY_GENERAL" ]; then
     _cg_has_user_galaxy=1
 fi
 
-if community_general_needs_repair "$_cg_has_apt" "$_cg_termux" "$OS" \
+if [ "$offline_mode" = true ]; then
+    echo "Offline mode: skipping community.general collection check/install."
+elif community_general_needs_repair "$_cg_has_apt" "$_cg_termux" "$OS" \
     "$_cg_has_bundled" "$_cg_has_user_galaxy" "$_cg_upgraded" ||
     [ "$ANSIBLE_WAS_UPGRADED" = true ] ||
     cache_expired "$ANSIBLE_GALAXY_CACHE"; then
@@ -866,7 +904,7 @@ fi
 
 # Pre-approve any verified-run URLs before the Ansible run so that
 # non-interactive verified-run exec calls inside playbooks don't fail.
-pre_approve_urls "$@"
+pre_approve_urls "$@" || exit 1
 
 # Run each playbook target, tracking failures.
 any_failed=false

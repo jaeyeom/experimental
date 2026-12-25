@@ -115,6 +115,23 @@ sh_test(
 )
 
 sh_test(
+    name = "ensure_offline_test",
+    srcs = ["ensure_offline_test.sh"],
+    data = [
+        "ansible_become.sh",
+        "cache_expired.sh",
+        "community_general.sh",
+        "ensure.sh",
+        "ensure_args.sh",
+        "ensure_ssh.sh",
+        "herdr_skill_approve.sh",
+        "playbook_resume.sh",
+        "session_id.sh",
+        "verified-run",
+    ] + glob(["*.yml"]),
+)
+
+sh_test(
     name = "ensure_ssh_test",
     srcs = ["ensure_ssh_test.sh"],
     data = [

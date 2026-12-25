@@ -67,10 +67,12 @@
             github_release_owner: detekt
             github_release_repo: detekt
             github_release_register: detekt_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and detekt_command_check.rc == 0)
 
         - name: Parse latest detekt version from GitHub response
           set_fact:
             detekt_latest_version: "{{ detekt_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and detekt_command_check.rc == 0)
 
         - name: Install/update detekt if outdated
           shell: |
@@ -82,5 +84,5 @@
             mkdir -p {{ user_bin_directory }}/../lib
             mv "detekt-cli-${version}" {{ user_bin_directory }}/../lib/detekt
             ln -sf {{ user_bin_directory }}/../lib/detekt/bin/detekt-cli {{ user_bin_directory }}/detekt
-          when: detekt_installed_version != detekt_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and detekt_command_check.rc == 0) and detekt_installed_version != detekt_latest_version
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

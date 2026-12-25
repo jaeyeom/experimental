@@ -49,12 +49,14 @@
             github_release_owner: nvm-sh
             github_release_repo: nvm
             github_release_register: nvm_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and nvm_command_check.rc == 0)
 
         - name: Parse latest nvm version from GitHub response
           set_fact:
             nvm_latest_version: "{{ nvm_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and nvm_command_check.rc == 0)
 
         - name: Install/update nvm if outdated
           shell: |
             curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/{{ nvm_latest_release.json.tag_name }}/install.sh | bash
-          when: nvm_installed_version != nvm_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and nvm_command_check.rc == 0) and nvm_installed_version != nvm_latest_version

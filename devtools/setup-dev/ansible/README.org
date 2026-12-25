@@ -50,6 +50,35 @@ selected playbooks import ~setup-ssh-key.yml~ or
 ./ensure.sh --no-ssh-check setup-hub-client
 #+END_SRC
 
+** Offline mode
+
+Pass ~--offline~ to ~ensure.sh~ to verify or configure an
+already-populated machine (or install missing packages strictly from
+configured local mirrors) without attempting internet upgrades:
+
+#+BEGIN_SRC bash
+./ensure.sh --offline profile-minimal
+#+END_SRC
+
+~--offline~ is consumed by ~ensure.sh~ and:
+
+- skips online bootstrap and daily refresh steps (Termux ~pkg~/~pip~,
+  macOS ~brew~, Linux ~apt~/~nala~/~python3-debian~, ~rustup update~,
+  and ~ansible-galaxy collection install~)
+- fails immediately if ~ansible~ is missing or older than
+  ~ansible-core~ 2.15 instead of attempting an online install
+- exports ~VERIFIED_RUN_OFFLINE=1~ and runs ~verified-run check
+  --offline~ in pre-approval (failing cleanly if any required script
+  is missing from the offline cache)
+- passes ~-e setup_dev_offline=true~ to ~ansible-playbook~ so
+  generated playbooks skip upgrades, release-version lookups, GPG key
+  downloads, ~apt~ cache updates, repo/PPA additions, and Homebrew
+  taps
+
+When calling ~ansible-playbook~ directly, pass
+~-e setup_dev_offline=true~ (or set it in
+=~/.config/setup-dev/vars.yml=).
+
 ** Resuming a failed run
 
 When a nested ~import_playbook~ fails, Ansible stops and ~ensure.sh~
@@ -144,6 +173,7 @@ for one run.
 | ~mirror_npm_registry~             | ~setup-package-mirrors.yml~ | npm ~registry=~ URL in =~/.npmrc=                                                       |
 | ~mirror_pypi_trusted_host~        | ~setup-package-mirrors.yml~ | optional ~trusted-host~ in =pip.conf= when ~mirror_pypi_url~ is set                     |
 | ~mirror_pypi_url~                 | ~setup-package-mirrors.yml~ | PyPI mirror URL for ~pip~ (=pip.conf=) and ~uv~ (=uv.toml=)                             |
+| ~setup_dev_offline~               | generated playbooks         | ~true~ skips network upgrades/refreshes (set by ~ensure.sh --offline~)                  |
 
 For example, on the machine that runs fork-keeper:
 

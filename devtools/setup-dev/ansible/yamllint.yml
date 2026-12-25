@@ -33,7 +33,7 @@
         - name: Ensure if yamllint is installed
           ansible.builtin.pip:
             name: yamllint
-            state: latest
+            state: "{{ 'present' if (setup_dev_offline | default(false) | bool) else 'latest' }}"
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Install yamllint via package on Debian/Ubuntu

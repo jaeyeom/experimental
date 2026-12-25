@@ -32,7 +32,7 @@
         - name: Ensure if tuir is installed
           ansible.builtin.pip:
             name: tuir-continued
-            state: latest
+            state: "{{ 'present' if (setup_dev_offline | default(false) | bool) else 'latest' }}"
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Ensure tuir is installed with uv

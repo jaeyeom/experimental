@@ -52,6 +52,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 act_module_path | length > 0 and
                 (act_module_path == 'github.com/nektos/act' or
                 'github.com/nektos/act'.startswith(act_module_path ~ '/'))
@@ -87,11 +88,14 @@
           register: act_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and act_installed.rc == 0)
 
         - name: Skip act upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping act: {{ (act_version_check.stdout | from_json).reason }}"
-          when: (act_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and act_installed.rc == 0) and
+            (act_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade act
           command: go install github.com/nektos/act@latest
@@ -99,7 +103,9 @@
           until: act_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (act_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or act_installed.rc != 0) and
+            (act_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Install act via go on Debian/Ubuntu
@@ -122,6 +128,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 act_module_path | length > 0 and
                 (act_module_path == 'github.com/nektos/act' or
                 'github.com/nektos/act'.startswith(act_module_path ~ '/'))
@@ -157,11 +164,14 @@
           register: act_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and act_installed.rc == 0)
 
         - name: Skip act upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping act: {{ (act_version_check.stdout | from_json).reason }}"
-          when: (act_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and act_installed.rc == 0) and
+            (act_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade act
           command: go install github.com/nektos/act@latest
@@ -169,5 +179,7 @@
           until: act_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (act_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or act_installed.rc != 0) and
+            (act_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

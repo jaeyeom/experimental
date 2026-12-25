@@ -76,15 +76,17 @@
             github_release_owner: starship
             github_release_repo: starship
             github_release_register: starship_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and starship_command_check.rc == 0)
 
         - name: Parse latest starship version from GitHub response
           set_fact:
             starship_latest_version: "{{ starship_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and starship_command_check.rc == 0)
 
         - name: Install/update starship if outdated
           shell: |
             {{ playbook_dir }}/verified-run exec https://starship.rs/install.sh -- -y --bin-dir ~/.cargo/bin
-          when: starship_installed_version != starship_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and starship_command_check.rc == 0) and starship_installed_version != starship_latest_version
           environment:
             PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

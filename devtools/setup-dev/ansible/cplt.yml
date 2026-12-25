@@ -45,7 +45,7 @@
           command: cargo install-update -g cplt
           register: cplt_update_result
           changed_when: "cplt_update_result.stdout is search('Overall updated [1-9]')"
-          when: cplt_installed.rc == 0
+          when: cplt_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)
           vars:
             cargo_base_env:
               PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"
@@ -78,7 +78,7 @@
           command: cargo install-update -g cplt
           register: cplt_update_result
           changed_when: "cplt_update_result.stdout is search('Overall updated [1-9]')"
-          when: cplt_installed.rc == 0
+          when: cplt_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)
           vars:
             cargo_base_env:
               PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"

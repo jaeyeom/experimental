@@ -69,15 +69,17 @@
             github_release_owner: CircleCI-Public
             github_release_repo: circleci-cli
             github_release_register: circleci_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and circleci_command_check.rc == 0)
 
         - name: Parse latest circleci version from GitHub response
           set_fact:
             circleci_latest_version: "{{ circleci_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and circleci_command_check.rc == 0)
 
         - name: Install/update circleci if outdated
           shell: |
             DESTDIR={{ user_bin_directory }} {{ playbook_dir }}/verified-run exec https://raw.githubusercontent.com/CircleCI-Public/circleci-cli/main/install.sh
-          when: circleci_installed_version != circleci_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and circleci_command_check.rc == 0) and circleci_installed_version != circleci_latest_version
           environment:
             PATH: "{{ user_bin_directory }}:{{ ansible_facts['env']['PATH'] }}"
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

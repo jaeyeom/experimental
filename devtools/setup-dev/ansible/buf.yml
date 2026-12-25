@@ -35,6 +35,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             buf_module_path | length > 0 and
             (buf_module_path == 'github.com/bufbuild/buf/cmd/buf' or
             'github.com/bufbuild/buf/cmd/buf'.startswith(buf_module_path ~ '/'))
@@ -70,11 +71,14 @@
       register: buf_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and buf_installed.rc == 0)
 
     - name: Skip buf upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping buf: {{ (buf_version_check.stdout | from_json).reason }}"
-      when: (buf_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and buf_installed.rc == 0) and
+        (buf_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade buf
       command: go install github.com/bufbuild/buf/cmd/buf@latest
@@ -82,4 +86,6 @@
       until: buf_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (buf_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or buf_installed.rc != 0) and
+        (buf_version_check.stdout | from_json).action == 'install'

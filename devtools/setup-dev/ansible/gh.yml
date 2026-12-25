@@ -65,4 +65,4 @@
 
         - name: Upgrade gh-stack extension
           command: gh extension upgrade gh-stack
-          when: gh_stack_installed.rc == 0
+          when: gh_stack_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)

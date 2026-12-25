@@ -65,15 +65,17 @@
             github_release_owner: herdrdev
             github_release_repo: herdr
             github_release_register: herdr_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and herdr_command_check.rc == 0)
 
         - name: Parse latest herdr version from GitHub response
           set_fact:
             herdr_latest_version: "{{ herdr_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and herdr_command_check.rc == 0)
 
         - name: Install/update herdr if outdated
           shell: |
             {{ playbook_dir }}/verified-run exec https://herdr.dev/install.sh
-          when: herdr_installed_version != herdr_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and herdr_command_check.rc == 0) and herdr_installed_version != herdr_latest_version
           environment:
             PATH: "{{ ansible_facts['env']['HOME'] }}/.local/bin:{{ ansible_facts['env']['PATH'] }}"
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

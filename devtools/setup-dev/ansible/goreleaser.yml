@@ -51,6 +51,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 goreleaser_module_path | length > 0 and
                 (goreleaser_module_path == 'github.com/goreleaser/goreleaser/v2' or
                 'github.com/goreleaser/goreleaser/v2'.startswith(goreleaser_module_path ~ '/'))
@@ -86,11 +87,14 @@
           register: goreleaser_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and goreleaser_installed.rc == 0)
 
         - name: Skip goreleaser upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping goreleaser: {{ (goreleaser_version_check.stdout | from_json).reason }}"
-          when: (goreleaser_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and goreleaser_installed.rc == 0) and
+            (goreleaser_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade goreleaser
           command: go install github.com/goreleaser/goreleaser/v2@latest
@@ -98,7 +102,9 @@
           until: goreleaser_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (goreleaser_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or goreleaser_installed.rc != 0) and
+            (goreleaser_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Install goreleaser via go on Debian/Ubuntu
@@ -121,6 +127,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 goreleaser_module_path | length > 0 and
                 (goreleaser_module_path == 'github.com/goreleaser/goreleaser/v2' or
                 'github.com/goreleaser/goreleaser/v2'.startswith(goreleaser_module_path ~ '/'))
@@ -156,11 +163,14 @@
           register: goreleaser_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and goreleaser_installed.rc == 0)
 
         - name: Skip goreleaser upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping goreleaser: {{ (goreleaser_version_check.stdout | from_json).reason }}"
-          when: (goreleaser_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and goreleaser_installed.rc == 0) and
+            (goreleaser_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade goreleaser
           command: go install github.com/goreleaser/goreleaser/v2@latest
@@ -168,5 +178,7 @@
           until: goreleaser_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (goreleaser_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or goreleaser_installed.rc != 0) and
+            (goreleaser_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

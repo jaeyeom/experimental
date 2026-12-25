@@ -40,6 +40,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             quotapace_module_path | length > 0 and
             (quotapace_module_path == 'github.com/chorong-sh/chorong' or
             'github.com/chorong-sh/chorong'.startswith(quotapace_module_path ~ '/'))
@@ -75,11 +76,14 @@
       register: quotapace_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and quotapace_installed.rc == 0)
 
     - name: Skip quotapace upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping quotapace: {{ (quotapace_version_check.stdout | from_json).reason }}"
-      when: (quotapace_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and quotapace_installed.rc == 0) and
+        (quotapace_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade quotapace
       command: go install github.com/chorong-sh/chorong/quotapace/cmd/quotapace@{{ chorong_ref | default('latest') }}
@@ -87,4 +91,6 @@
       until: quotapace_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (quotapace_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or quotapace_installed.rc != 0) and
+        (quotapace_version_check.stdout | from_json).action == 'install'

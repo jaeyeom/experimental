@@ -67,7 +67,7 @@
           command: cargo install-update --locked sccache
           register: sccache_update_result
           changed_when: "sccache_update_result.stdout is search('Overall updated [1-9]')"
-          when: sccache_installed.rc == 0
+          when: sccache_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)
           vars:
             cargo_base_env:
               PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"

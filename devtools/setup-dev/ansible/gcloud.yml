@@ -40,7 +40,7 @@
         dest: /tmp/gcloud-repo.gpg
         mode: '0644'
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not gcloud_gpg_key.stat.exists
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not gcloud_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Dearmor and install GPG key for gcloud
       ansible.builtin.shell: |
@@ -48,7 +48,7 @@
       args:
         creates: /etc/apt/trusted.gpg.d/google-cloud.gpg
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not gcloud_gpg_key.stat.exists
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not gcloud_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Add apt repository for gcloud
       ansible.builtin.deb822_repository:
@@ -62,7 +62,7 @@
         enabled: true
         state: present
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and (gcloud_gpg_key.stat.exists or not (setup_dev_offline | default(false) | bool))
 
 
 
@@ -76,6 +76,6 @@
           ansible.builtin.apt:
             name: google-cloud-cli
             state: present
-            update_cache: yes
+            update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"
           become: yes
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

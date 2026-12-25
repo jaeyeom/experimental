@@ -176,7 +176,7 @@ func TestBrewInstallMethod(t *testing.T) {
 			"Tap d12frosted/emacs-plus for emacs",
 			"community.general.homebrew_tap:",
 			"name: d12frosted/emacs-plus",
-			`when: ansible_facts['os_family'] == "Darwin"`,
+			`when: ansible_facts['os_family'] == "Darwin" and not (setup_dev_offline | default(false) | bool)`,
 		})
 
 		got := method.RenderInstallTask("emacs")
@@ -250,7 +250,7 @@ func TestPipInstallMethod(t *testing.T) {
 	assertContains(t, got, []string{
 		"ansible.builtin.pip:",
 		"name: yt-dlp",
-		"state: latest",
+		`state: "{{ 'present' if (setup_dev_offline | default(false) | bool) else 'latest' }}"`,
 	})
 	// RenderBlockInstallTask should indent the task.
 	block := method.RenderBlockInstallTask("yt-dlp")
@@ -282,6 +282,9 @@ func TestGoInstallMethodRenderInstallTask(t *testing.T) {
 
 		// Version check resolves @latest and compares with go_version_compare.py.
 		assertContains(t, got, []string{
+			"not (setup_dev_offline | default(false) | bool)",
+			"not ((setup_dev_offline | default(false) | bool) and my_tool_installed.rc == 0)",
+			"(not (setup_dev_offline | default(false) | bool) or my_tool_installed.rc != 0)",
 			`"{{ my_tool_module_path }}@latest"`,
 			"{{ playbook_dir }}/go_version_compare.py",
 			"--installed-module",
@@ -471,6 +474,7 @@ func TestCargoInstallMethod(t *testing.T) {
 		"cargo install-update ripgrep",
 		"rg_update_result",
 		"CARGO_BUILD_JOBS",
+		"when: rg_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)",
 	})
 
 	gitMethod := CargoInstallMethod{Name: "cplt", Git: "https://github.com/jaeyeom/cplt.git"}
@@ -582,7 +586,8 @@ func TestUbuntuPkgInstallMethod(t *testing.T) {
 		assertContains(t, setup, []string{
 			`repo: "ppa:ubuntuhandbook1/emacs"`,
 			"apt_repository:",
-			`ansible_facts['distribution'] == "Ubuntu"`,
+			`update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"`,
+			`ansible_facts['distribution'] == "Ubuntu" and not (setup_dev_offline | default(false) | bool)`,
 			"become: yes",
 		})
 	})
@@ -597,7 +602,7 @@ func TestDebianPkgInstallMethod(t *testing.T) {
 	assertContains(t, setup, []string{
 		"deb822_repository:",
 		"backports",
-		`ansible_facts['distribution'] == "Debian"`,
+		`ansible_facts['distribution'] == "Debian" and not (setup_dev_offline | default(false) | bool)`,
 	})
 	got := method.RenderInstallTask("emacs")
 	assertContains(t, got, []string{"name: emacs", "package:"})
@@ -646,9 +651,30 @@ func TestShellInstallMethodWithVersionCheck(t *testing.T) {
 		"github-release-info.yml",
 		"github_release_owner: owner",
 		"github_release_repo: repo",
-		"when: my_tool_installed_version != my_tool_latest_version",
+		"when: not ((setup_dev_offline | default(false) | bool) and my_tool_command_check.rc == 0)",
+		"when: not ((setup_dev_offline | default(false) | bool) and my_tool_command_check.rc == 0) and my_tool_installed_version != my_tool_latest_version",
 		`regex_search('([0-9.]+)'`,
 		"tag_name",
+	})
+	releaseTask := ansibleTask(t, got, "Get latest available my-tool version from GitHub")
+	assertContains(t, releaseTask, []string{
+		"when: not ((setup_dev_offline | default(false) | bool) and my_tool_command_check.rc == 0)",
+	})
+	parseTask := ansibleTask(t, got, "Parse latest my-tool version from GitHub response")
+	assertContains(t, parseTask, []string{
+		"when: not ((setup_dev_offline | default(false) | bool) and my_tool_command_check.rc == 0)",
+	})
+
+	nonCacheMethod := method
+	nonCacheMethod.LatestVersionURL = "https://example.com/version.json"
+	nonCacheGot := nonCacheMethod.RenderInstallTask("my-tool")
+	nonCacheFetch := ansibleTask(t, nonCacheGot, "Get latest available my-tool version from GitHub")
+	nonCacheFail := ansibleTask(t, nonCacheGot, "Fail if my-tool version fetch failed")
+	assertContains(t, nonCacheFetch, []string{
+		"when: not ((setup_dev_offline | default(false) | bool) and my_tool_command_check.rc == 0)",
+	})
+	assertContains(t, nonCacheFail, []string{
+		"when: (not ((setup_dev_offline | default(false) | bool) and my_tool_command_check.rc == 0)) and my_tool_latest_release.status | default(0) != 200",
 	})
 }
 
@@ -753,7 +779,7 @@ func TestGhExtensionInstallMethod(t *testing.T) {
 		"gh extension install jaeyeom/gh-repox",
 		"gh extension upgrade gh-repox",
 		"when: gh_repox_installed.rc != 0",
-		"when: gh_repox_installed.rc == 0",
+		"when: gh_repox_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)",
 	})
 }
 
@@ -791,14 +817,18 @@ func TestAptRepoInstallMethod(t *testing.T) {
 		"state: absent",
 	})
 
-	// Default when uses WhenDebianLike.
-	assertContains(t, setup, []string{WhenDebianLike})
+	// Default when uses WhenDebianLike and respects setup_dev_offline.
+	assertContains(t, setup, []string{
+		WhenDebianLike,
+		"not gcloud_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)",
+		"(gcloud_gpg_key.stat.exists or not (setup_dev_offline | default(false) | bool))",
+	})
 
 	got := method.RenderInstallTask("gcloud")
 	assertContains(t, got, []string{
 		"ansible.builtin.apt:",
 		"name: gcloud-cli",
-		"update_cache: yes",
+		`update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"`,
 	})
 
 	block := method.RenderBlockInstallTask("gcloud")

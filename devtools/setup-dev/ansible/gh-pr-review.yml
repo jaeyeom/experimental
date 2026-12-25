@@ -41,6 +41,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             gh_pr_review_module_path | length > 0 and
             (gh_pr_review_module_path == 'github.com/jaeyeom/experimental' or
             'github.com/jaeyeom/experimental'.startswith(gh_pr_review_module_path ~ '/'))
@@ -76,11 +77,14 @@
       register: gh_pr_review_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and gh_pr_review_installed.rc == 0)
 
     - name: Skip gh-pr-review upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping gh-pr-review: {{ (gh_pr_review_version_check.stdout | from_json).reason }}"
-      when: (gh_pr_review_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and gh_pr_review_installed.rc == 0) and
+        (gh_pr_review_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade gh-pr-review
       command: go install github.com/jaeyeom/experimental/devtools/gh-nudge/cmd/gh-pr-review@{{ experimental_ref | default('main') }}
@@ -88,4 +92,6 @@
       until: gh_pr_review_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (gh_pr_review_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or gh_pr_review_installed.rc != 0) and
+        (gh_pr_review_version_check.stdout | from_json).action == 'install'

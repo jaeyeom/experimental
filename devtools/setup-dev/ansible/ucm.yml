@@ -20,7 +20,7 @@
       community.general.homebrew_tap:
         name: unisonweb/unison
         state: present
-      when: ansible_facts['os_family'] == "Darwin"
+      when: ansible_facts['os_family'] == "Darwin" and not (setup_dev_offline | default(false) | bool)
 
 
 
@@ -48,7 +48,7 @@
         dest: /tmp/ucm-repo.gpg
         mode: '0644'
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not ucm_gpg_key.stat.exists
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not ucm_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Dearmor and install GPG key for ucm
       ansible.builtin.shell: |
@@ -56,7 +56,7 @@
       args:
         creates: /etc/apt/trusted.gpg.d/unison-computing.gpg
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not ucm_gpg_key.stat.exists
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and not ucm_gpg_key.stat.exists and not (setup_dev_offline | default(false) | bool)
 
     - name: Add apt repository for ucm
       ansible.builtin.deb822_repository:
@@ -71,7 +71,7 @@
         enabled: true
         state: present
       become: yes
-      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"
+      when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin" and (ucm_gpg_key.stat.exists or not (setup_dev_offline | default(false) | bool))
 
 
 
@@ -85,6 +85,6 @@
           ansible.builtin.apt:
             name: unisonweb
             state: present
-            update_cache: yes
+            update_cache: "{{ not (setup_dev_offline | default(false) | bool) }}"
           become: yes
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

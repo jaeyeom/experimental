@@ -52,6 +52,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 actionlint_module_path | length > 0 and
                 (actionlint_module_path == 'github.com/rhysd/actionlint/cmd/actionlint' or
                 'github.com/rhysd/actionlint/cmd/actionlint'.startswith(actionlint_module_path ~ '/'))
@@ -87,11 +88,14 @@
           register: actionlint_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and actionlint_installed.rc == 0)
 
         - name: Skip actionlint upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping actionlint: {{ (actionlint_version_check.stdout | from_json).reason }}"
-          when: (actionlint_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and actionlint_installed.rc == 0) and
+            (actionlint_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade actionlint
           command: go install github.com/rhysd/actionlint/cmd/actionlint@latest
@@ -99,7 +103,9 @@
           until: actionlint_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (actionlint_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or actionlint_installed.rc != 0) and
+            (actionlint_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Install actionlint via go on Debian/Ubuntu
@@ -122,6 +128,7 @@
               ignore_errors: yes
               changed_when: False
               when: >-
+                not (setup_dev_offline | default(false) | bool) and
                 actionlint_module_path | length > 0 and
                 (actionlint_module_path == 'github.com/rhysd/actionlint/cmd/actionlint' or
                 'github.com/rhysd/actionlint/cmd/actionlint'.startswith(actionlint_module_path ~ '/'))
@@ -157,11 +164,14 @@
           register: actionlint_version_check
           changed_when: false
           check_mode: false
+          when: not ((setup_dev_offline | default(false) | bool) and actionlint_installed.rc == 0)
 
         - name: Skip actionlint upgrade when target is not newer
           ansible.builtin.debug:
             msg: "Skipping actionlint: {{ (actionlint_version_check.stdout | from_json).reason }}"
-          when: (actionlint_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+          when: >-
+            not ((setup_dev_offline | default(false) | bool) and actionlint_installed.rc == 0) and
+            (actionlint_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
         - name: Upgrade actionlint
           command: go install github.com/rhysd/actionlint/cmd/actionlint@latest
@@ -169,5 +179,7 @@
           until: actionlint_upgrade is succeeded
           retries: 3
           delay: 30
-          when: (actionlint_version_check.stdout | from_json).action == 'install'
+          when: >-
+            (not (setup_dev_offline | default(false) | bool) or actionlint_installed.rc != 0) and
+            (actionlint_version_check.stdout | from_json).action == 'install'
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"

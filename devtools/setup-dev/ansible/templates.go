@@ -39,16 +39,16 @@ const packagesTemplate = `---
       apt_repository:
         repo: "{{.UbuntuPPA}}"
         state: present
-        update_cache: yes
-      when: ` + WhenDebianLike + ` and ` + WhenUbuntu + `
+        update_cache: "{{ "{{" }} not (setup_dev_offline | default(false) | bool) {{ "}}" }}"
+      when: ` + WhenDebianLike + ` and ` + WhenUbuntu + ` and not (setup_dev_offline | default(false) | bool)
       become: yes
 
     - name: Ensure backports is added to sources.list.d
       ansible.builtin.apt_repository:
         repo: "deb http://deb.debian.org/debian {{ "{{" }} ansible_facts['distribution_release'] {{ "}}" }}-backports main contrib non-free non-free-firmware"
         state: present
-        update_cache: yes
-      when: ` + WhenDebianLike + ` and ansible_facts['distribution'] == "Debian"
+        update_cache: "{{ "{{" }} not (setup_dev_offline | default(false) | bool) {{ "}}" }}"
+      when: ` + WhenDebianLike + ` and ansible_facts['distribution'] == "Debian" and not (setup_dev_offline | default(false) | bool)
       become: yes
       ignore_errors: yes
 {{ end }}{{ if .BrewTap }}
@@ -56,7 +56,7 @@ const packagesTemplate = `---
       community.general.homebrew_tap:
         name: {{.BrewTap}}
         state: present
-      when: ` + WhenDarwin + `
+      when: ` + WhenDarwin + ` and not (setup_dev_offline | default(false) | bool)
 {{ end }}
     - name: Ensure {{.Command}} is present on MacOS
       block:

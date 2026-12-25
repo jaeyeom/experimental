@@ -35,6 +35,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             grpcui_module_path | length > 0 and
             (grpcui_module_path == 'github.com/fullstorydev/grpcui/cmd/grpcui' or
             'github.com/fullstorydev/grpcui/cmd/grpcui'.startswith(grpcui_module_path ~ '/'))
@@ -70,11 +71,14 @@
       register: grpcui_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and grpcui_installed.rc == 0)
 
     - name: Skip grpcui upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping grpcui: {{ (grpcui_version_check.stdout | from_json).reason }}"
-      when: (grpcui_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and grpcui_installed.rc == 0) and
+        (grpcui_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade grpcui
       command: go install github.com/fullstorydev/grpcui/cmd/grpcui@latest
@@ -82,4 +86,6 @@
       until: grpcui_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (grpcui_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or grpcui_installed.rc != 0) and
+        (grpcui_version_check.stdout | from_json).action == 'install'

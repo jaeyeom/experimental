@@ -40,6 +40,7 @@
           ignore_errors: yes
           changed_when: False
           when: >-
+            not (setup_dev_offline | default(false) | bool) and
             repo_sync_module_path | length > 0 and
             (repo_sync_module_path == 'github.com/jaeyeom/experimental' or
             'github.com/jaeyeom/experimental'.startswith(repo_sync_module_path ~ '/'))
@@ -75,11 +76,14 @@
       register: repo_sync_version_check
       changed_when: false
       check_mode: false
+      when: not ((setup_dev_offline | default(false) | bool) and repo_sync_installed.rc == 0)
 
     - name: Skip repo-sync upgrade when target is not newer
       ansible.builtin.debug:
         msg: "Skipping repo-sync: {{ (repo_sync_version_check.stdout | from_json).reason }}"
-      when: (repo_sync_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
+      when: >-
+        not ((setup_dev_offline | default(false) | bool) and repo_sync_installed.rc == 0) and
+        (repo_sync_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade repo-sync
       command: go install github.com/jaeyeom/experimental/devtools/repo-sync/cmd/repo-sync@{{ experimental_ref | default('main') }}
@@ -87,4 +91,6 @@
       until: repo_sync_upgrade is succeeded
       retries: 3
       delay: 30
-      when: (repo_sync_version_check.stdout | from_json).action == 'install'
+      when: >-
+        (not (setup_dev_offline | default(false) | bool) or repo_sync_installed.rc != 0) and
+        (repo_sync_version_check.stdout | from_json).action == 'install'

@@ -65,15 +65,17 @@
             github_release_owner: pinterest
             github_release_repo: ktlint
             github_release_register: ktlint_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and ktlint_command_check.rc == 0)
 
         - name: Parse latest ktlint version from GitHub response
           set_fact:
             ktlint_latest_version: "{{ ktlint_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and ktlint_command_check.rc == 0)
 
         - name: Install/update ktlint if outdated
           shell: |
             curl -sSL https://github.com/pinterest/ktlint/releases/download/{{ ktlint_latest_release.json.tag_name }}/ktlint -o {{ user_bin_directory }}/ktlint && chmod a+x {{ user_bin_directory }}/ktlint
-          when: ktlint_installed_version != ktlint_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and ktlint_command_check.rc == 0) and ktlint_installed_version != ktlint_latest_version
       when: ansible_facts['env']['TERMUX_VERSION'] is defined
 
     - name: Install ktlint via shell on Debian/Ubuntu
@@ -108,13 +110,15 @@
             github_release_owner: pinterest
             github_release_repo: ktlint
             github_release_register: ktlint_latest_release
+          when: not ((setup_dev_offline | default(false) | bool) and ktlint_command_check.rc == 0)
 
         - name: Parse latest ktlint version from GitHub response
           set_fact:
             ktlint_latest_version: "{{ ktlint_latest_release.json.tag_name | regex_replace('^v', '') }}"
+          when: not ((setup_dev_offline | default(false) | bool) and ktlint_command_check.rc == 0)
 
         - name: Install/update ktlint if outdated
           shell: |
             curl -sSL https://github.com/pinterest/ktlint/releases/download/{{ ktlint_latest_release.json.tag_name }}/ktlint -o {{ user_bin_directory }}/ktlint && chmod a+x {{ user_bin_directory }}/ktlint
-          when: ktlint_installed_version != ktlint_latest_version
+          when: not ((setup_dev_offline | default(false) | bool) and ktlint_command_check.rc == 0) and ktlint_installed_version != ktlint_latest_version
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined and ansible_facts['os_family'] != "Darwin"
