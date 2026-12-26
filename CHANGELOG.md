@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.4.0](https://github.com/jaeyeom/experimental/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* **devcheck:** add ecosystem/CI stack plugins and inspect command ([d5db182](https://github.com/jaeyeom/experimental/commit/d5db1827811f6fc163a85e7bc955966350d8baf6)), closes [#1313](https://github.com/jaeyeom/experimental/issues/1313)
+* **devcheck:** add optional .devcheck.yaml configuration overrides ([eab349d](https://github.com/jaeyeom/experimental/commit/eab349dc5087a2558f18cbbf4925c3a2a116e0c3)), closes [#1315](https://github.com/jaeyeom/experimental/issues/1315)
+* **devcheck:** add profile model, repo indexer, and stack registry ([70c2370](https://github.com/jaeyeom/experimental/commit/70c23703e6568778dae4c57d7d8390324c17ca80)), closes [#1312](https://github.com/jaeyeom/experimental/issues/1312)
+* **devcheck:** add structured parsers and failure excerpting ([db98941](https://github.com/jaeyeom/experimental/commit/db98941de361f906afc78153778785cc670c18e0)), closes [#1316](https://github.com/jaeyeom/experimental/issues/1316)
+* **devcheck:** replace runner with staged plan, check, fix, doctor ([9de6c20](https://github.com/jaeyeom/experimental/commit/9de6c2027e98538e6876a607de1fed4e46b45afb)), closes [#1314](https://github.com/jaeyeom/experimental/issues/1314)
+* **diskreclaim:** add CLI for safe cache cleanup and growth alarm ([a65e302](https://github.com/jaeyeom/experimental/commit/a65e3028b553c8a5fbc31f2e605e757cbd01f890)), closes [#1301](https://github.com/jaeyeom/experimental/issues/1301)
+* **fork-keeper:** bundle review skill, doctor check, /fork-keeper ([9c654c4](https://github.com/jaeyeom/experimental/commit/9c654c46e9303381c041bba72f4ec33656e34bfa)), closes [#1282](https://github.com/jaeyeom/experimental/issues/1282)
+* **fork-keeper:** configure agy as top-level reviewer_cmd ([c525bee](https://github.com/jaeyeom/experimental/commit/c525beeb91ea5a49ecbb9a827c5e3bc1b35476e7))
+* **linters:** add testsleep analyzer and remove fixed sleeps from tests ([c553953](https://github.com/jaeyeom/experimental/commit/c55395358d1eea553df571d194d14c4fb3a34be6))
+* **memstore/tui:** implement Browse tab for approved data and search ([29a27dc](https://github.com/jaeyeom/experimental/commit/29a27dc74ea8be597eddb90edc4c73aff0c4d9b7)), closes [#1280](https://github.com/jaeyeom/experimental/issues/1280)
+* **memstore/tui:** implement Triage tab with preview and bulk approve ([12bea8c](https://github.com/jaeyeom/experimental/commit/12bea8c1cdcd2d6ebc1ba791d3a4b7842e8f49d9)), closes [#1279](https://github.com/jaeyeom/experimental/issues/1279)
+* **memstore:** add Bubble Tea deps and memstore/tui two-tab shell ([c749cc8](https://github.com/jaeyeom/experimental/commit/c749cc849a537b3a989fd6ab6b7ec950736be701)), closes [#1278](https://github.com/jaeyeom/experimental/issues/1278)
+* **memstore:** add ListEntities API and cross-vault triage approval ([73fb569](https://github.com/jaeyeom/experimental/commit/73fb569345a64922685bc06c6eec0281d59dbe9c)), closes [#1277](https://github.com/jaeyeom/experimental/issues/1277)
+* **pylinters:** add py-test-sleep for fixed waits in Python tests ([9b60f36](https://github.com/jaeyeom/experimental/commit/9b60f3636d1acab340ed6b8cb762822d19befe8c))
+* **quotapace:** gate combined thresholds, trend, reopen gap ([cf64cf2](https://github.com/jaeyeom/experimental/commit/cf64cf2d52ac986ede1ba8e6d57e3ee041375285)), closes [#1290](https://github.com/jaeyeom/experimental/issues/1290)
+* **quotapace:** harden state writes, notify parsing, doctor ([202ee5d](https://github.com/jaeyeom/experimental/commit/202ee5d98fcbf3f40becc38889d703ded9cdbe01)), closes [#1292](https://github.com/jaeyeom/experimental/issues/1292)
+* **quotapace:** quotapace-collect-NAME plugin collectors ([4170950](https://github.com/jaeyeom/experimental/commit/4170950197a34111fd338d7d0327048cae6c7631)), closes [#1291](https://github.com/jaeyeom/experimental/issues/1291)
+* **setup-dev:** add --offline mode to ensure.sh and generated playbooks ([00e1856](https://github.com/jaeyeom/experimental/commit/00e1856b35de3242c151051872e712c22efbcb17)), closes [#1309](https://github.com/jaeyeom/experimental/issues/1309)
+* **setup-dev:** add cargo-nextest Ansible playbook ([c6d4d5d](https://github.com/jaeyeom/experimental/commit/c6d4d5d9376c6e862e76dcebab11214c51367843))
+* **setup-dev:** add Cloudflare cf CLI Ansible playbook ([b86985e](https://github.com/jaeyeom/experimental/commit/b86985e5526e0d404eacd01e61b159b96003e367))
+* **setup-dev:** add opt-in package mirror configuration playbook ([426676a](https://github.com/jaeyeom/experimental/commit/426676a4e83bf4324d9f3b3c23f8af1bb0476277)), closes [#1308](https://github.com/jaeyeom/experimental/issues/1308)
+* **setup-dev:** add profile tool manifest exporter and verifier ([92676a8](https://github.com/jaeyeom/experimental/commit/92676a8020d963e48880ea4d5b7bc014f37bc553)), closes [#1307](https://github.com/jaeyeom/experimental/issues/1307)
+* **setup-dev:** bind Herdr prefix+; to last_pane ([010dc6a](https://github.com/jaeyeom/experimental/commit/010dc6ae67d2a76e1c88bce906aa6dbe4a414212)), closes [#1300](https://github.com/jaeyeom/experimental/issues/1300)
+* **setup-dev:** expand all.yml coverage and add setup-* playbook groups ([fcfd1e9](https://github.com/jaeyeom/experimental/commit/fcfd1e944880247722818e7375efb0daa55c6b3e))
+* **setup-dev:** install opencode in Ansible vibe-coding playbook ([7194791](https://github.com/jaeyeom/experimental/commit/7194791d2543c78d02bc57699f6efdf254083834)), closes [#1310](https://github.com/jaeyeom/experimental/issues/1310)
+* **setup-dev:** install sccache in Ansible Rust tooling playbook ([0b0a0c8](https://github.com/jaeyeom/experimental/commit/0b0a0c8c4f2ff69e1c67f7463816439fc1f3a29f)), closes [#1304](https://github.com/jaeyeom/experimental/issues/1304)
+* **setup-dev:** scope ensure.sh SSH pre-checks and add --no-ssh-check ([a973e2f](https://github.com/jaeyeom/experimental/commit/a973e2fbb1bcdf91eb57dfc117b966157d0550a8)), closes [#1306](https://github.com/jaeyeom/experimental/issues/1306)
+* **setup-dev:** support offline cached execution in verified-run ([f320b23](https://github.com/jaeyeom/experimental/commit/f320b23a8b04be2f72c078834c2d3e5436be88fd)), closes [#1305](https://github.com/jaeyeom/experimental/issues/1305)
+* **setup-dev:** widen herdr agy.toml detection windows ([6824499](https://github.com/jaeyeom/experimental/commit/68244991ad077150e498708967cc916c5d1e85ad)), closes [#1303](https://github.com/jaeyeom/experimental/issues/1303)
+* **setup-herdr:** install local agy detection manifest override ([491dfd7](https://github.com/jaeyeom/experimental/commit/491dfd75ab3ee2649e09c056b6b896d331b9b8e7)), closes [#1283](https://github.com/jaeyeom/experimental/issues/1283)
+* **slackwatch:** add hub posting mode for satellite forwarding ([574728c](https://github.com/jaeyeom/experimental/commit/574728c3aea4780551f488f71bb8134c108f223e)), closes [#1297](https://github.com/jaeyeom/experimental/issues/1297)
+* **slackwatch:** add reload-config command and SIGHUP config reload ([ff43538](https://github.com/jaeyeom/experimental/commit/ff43538f3ec4731dd186529c16a977b5513145bf)), closes [#1302](https://github.com/jaeyeom/experimental/issues/1302)
+* **slackwatch:** guard plain-text [@mentions](https://github.com/mentions) and render preview ([4c5e1a5](https://github.com/jaeyeom/experimental/commit/4c5e1a5ee34ee11aab86994d06ca1e38b2c21d95)), closes [#1298](https://github.com/jaeyeom/experimental/issues/1298)
+* **slackwatch:** mark notices with an outcome, add digest ([7148698](https://github.com/jaeyeom/experimental/commit/71486981cce9de6fd3a2f28446db3303001d5508)), closes [#1287](https://github.com/jaeyeom/experimental/issues/1287)
+* **slackwatch:** per-notice enrichment command hook ([0aa635d](https://github.com/jaeyeom/experimental/commit/0aa635da6883e53eef205f18ed9a809588314593)), closes [#1288](https://github.com/jaeyeom/experimental/issues/1288)
+* **slackwatch:** refuse duplicate post drafts ([1397c95](https://github.com/jaeyeom/experimental/commit/1397c952a41b426a2d7b2907ca4722807ccffee4)), closes [#1295](https://github.com/jaeyeom/experimental/issues/1295)
+* **slackwatch:** refuse outbox retry on newer same-text draft ([85f7d34](https://github.com/jaeyeom/experimental/commit/85f7d34997a064d1bd899a05425231be781ea5a4)), closes [#1286](https://github.com/jaeyeom/experimental/issues/1286)
+* **slackwatch:** verify --owner against caller's held names ([ed96527](https://github.com/jaeyeom/experimental/commit/ed9652751bba31a08cb21574ad6d57f890201ae1)), closes [#1296](https://github.com/jaeyeom/experimental/issues/1296)
+
+
+### Bug Fixes
+
+* **deps:** resolve Dependabot alerts in uv.lock ([ed2b399](https://github.com/jaeyeom/experimental/commit/ed2b399ff08d25c5f158efd8f56b3c4d32f4ef3b)), closes [#1293](https://github.com/jaeyeom/experimental/issues/1293)
+* **setup-dev:** install mactex via homebrew_cask with macOS SUDO_ASKPASS ([3d08636](https://github.com/jaeyeom/experimental/commit/3d086366ad630bdedea3e04602afe3ddcca34af5))
+* **setup-dev:** manage Emacs.app alias via NSURL without Finder IPC ([98468be](https://github.com/jaeyeom/experimental/commit/98468be1f90b4ba70c2ce0e70d02aed746803df0))
+* **setup-dev:** place -p before prompt in fork-keeper agy reviewer_cmd ([ebd01f0](https://github.com/jaeyeom/experimental/commit/ebd01f0987c4228840635ddd34ee95243568d0a1))
+* **slackwatch:** append outcome migration, add upgrade test ([163280e](https://github.com/jaeyeom/experimental/commit/163280e515524f9e8b421cc3b487fe0f8858838e)), closes [#1289](https://github.com/jaeyeom/experimental/issues/1289)
+* **spacemacs:** load decide.el from chorong-sh/chorong ([e9c8e86](https://github.com/jaeyeom/experimental/commit/e9c8e86a9d2b4241a221146d5521816fcceea9be)), closes [#1285](https://github.com/jaeyeom/experimental/issues/1285)
+
+
+### Documentation
+
+* **devcheck:** update README, skill, tests, and docsync for new CLI ([e41a8d9](https://github.com/jaeyeom/experimental/commit/e41a8d9825ad1b0031b962259aa0282c5425a221)), closes [#1317](https://github.com/jaeyeom/experimental/issues/1317)
+* **memstore/tui:** add golden tests, README.org docs, and skill update ([390e562](https://github.com/jaeyeom/experimental/commit/390e5623cb9a5d1d414b127d5bc981931d181697)), closes [#1281](https://github.com/jaeyeom/experimental/issues/1281)
+
 ## [0.3.0](https://github.com/jaeyeom/experimental/compare/v0.2.0...v0.3.0) (2026-11-28)
 
 
