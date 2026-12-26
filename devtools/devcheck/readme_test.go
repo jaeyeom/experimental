@@ -9,29 +9,77 @@ import (
 	"testing"
 )
 
-func TestDevcheckReadmeOrder(t *testing.T) {
+func TestDevcheckReadme(t *testing.T) {
 	doc := readDevcheckReadme(t)
+
 	overview := section(t, doc, "* Overview")
-	for _, want := range []string{"--format=summary", "human-readable", "coding agent"} {
+	for _, want := range []string{"inspect", "plan", "check", "fix", "doctor", "--json"} {
 		if !strings.Contains(overview, want) {
 			t.Errorf("overview lacks %q", want)
 		}
 	}
+
 	if strings.Contains(doc, "PRD") || regexp.MustCompile(`#\d+`).MatchString(doc) {
 		t.Error("README still has a PRD note or an unlinked issue number")
 	}
 	if strings.Contains(doc, "BUILD_WORKING_DIRECTORY") {
 		t.Error("README still names BUILD_WORKING_DIRECTORY")
 	}
-	prompt := strings.Index(doc, "Next Steps for AI Agent:")
-	summary := strings.Index(doc, "DevCheck: 3 passed, 0 failed")
-	intro := strings.Index(doc, "written for an AI coding agent")
-	if prompt < 0 || summary < 0 || intro < 0 || summary > prompt || intro > prompt {
-		t.Fatal("the prompt example must follow the summary example and an agent introduction")
+
+	commands := section(t, doc, "* Commands and Usage")
+	for _, want := range []string{
+		"** inspect",
+		"** plan",
+		"** check and fix",
+		"** doctor",
+		"version",
+		"update",
+		"skill",
+		"--json",
+		"--sections",
+		"--depth",
+		"--only",
+		"--lang",
+		"--unit",
+		"--direct",
+		"--changed",
+		"--staged",
+		"--base",
+		"--fail-fast",
+		"--max-issues",
+		"--all",
+		"--config",
+		"--verbose",
+		"--fix",
+		"--offline",
+		"repo: experimental (git: main, monorepo)",
+		"plan: experimental (mode: check)",
+		"plan: experimental (mode: fix)",
+	} {
+		if !strings.Contains(commands, want) {
+			t.Errorf("commands section lacks %q", want)
+		}
 	}
+
+	detection := section(t, doc, "* Detection and Language Support")
 	const link = "[[file:../linters/README.org][unnecessary-interface-assertion-linter]]"
-	if !strings.Contains(doc, link) {
+	if !strings.Contains(detection, link) {
 		t.Error("Go lint fallback does not link the linters README")
+	}
+	for _, want := range []string{"Go", "Python", "JS/TS", "Rust", "Shell", "Protobuf", "Bazel", "Make", "Just", "Task", "mise"} {
+		if !strings.Contains(detection, want) {
+			t.Errorf("detection section lacks %q", want)
+		}
+	}
+
+	for _, heading := range []string{
+		"* Structured Output and Diagnostics",
+		"* Configuration (.devcheck.yaml)",
+		"* Fit with factory, docsync, and genfiles",
+		"* Exit codes",
+		"* Standard CLI protocol",
+	} {
+		_ = section(t, doc, heading)
 	}
 }
 

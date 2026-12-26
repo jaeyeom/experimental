@@ -1,15 +1,19 @@
 #+TITLE: DevCheck
-#+DATE: 2026-11-15
+#+DATE: 2026-12-26
 
 * Overview
 
-~devcheck~ runs the right formatter, linter, and tests for whatever
-repository you are in, so you (or a coding agent) can use one command
-across Go, Python, and JavaScript/TypeScript projects. It uses ~bazel~
-or ~make~ targets when the repo defines them and falls back to tools
-like ~gofumpt~, ~ruff~, or ~eslint~ otherwise. The default report
-(~--format=prompt~) is written for AI coding agents; use
-~--format=summary~ for a short human-readable result.
+~devcheck~ inspects a repository's stacks, tasks, CI workflows, and
+guides, then plans and runs staged format, lint, typecheck, and test
+checks across Go, Python, JavaScript/TypeScript, Rust, Shell, and
+Protobuf projects. It emits compact text for both humans and coding
+agents, or deterministic ~--json~ output for scripts and tooling.
+
+Rather than chaining directory listings and config reads, you can run
+~devcheck inspect~ once to see the repository layout, ~devcheck plan~ to
+preview the execution stages without mutating anything, ~devcheck check~
+for read-only verification, ~devcheck fix~ for mutating formatters and
+autofixers, and ~devcheck doctor~ to diagnose missing repo tools.
 
 * Installation
 
@@ -22,152 +26,312 @@ From this repository:
 #+BEGIN_SRC bash
 go install ./devtools/devcheck/cmd/devcheck
 # or
-bazel run //devtools/devcheck/cmd/devcheck -- [OPTIONS] [PATH]
+bazel run //devtools/devcheck/cmd/devcheck -- <command> [OPTIONS] [PATH]
 #+END_SRC
 
-~bazel run~ uses the directory you invoked from.
-
-* Usage
+* Commands and Usage
 
 #+BEGIN_SRC bash
-devcheck [OPTIONS] [PATH]
+devcheck <command> [OPTIONS] [PATH]
 #+END_SRC
 
-~PATH~ is optional and defaults to the current directory.
+~PATH~ is optional and defaults to the current directory. Running
+~devcheck~ with no arguments prints usage help and exits 0.
 
-| Flag              | Meaning |
-|-------------------+---------|
-| ~--dry-run~, ~-n~ | Print the selected commands without running them |
-| ~--verbose~, ~-v~ | Include raw tool output when there are no parsed issues |
-| ~--format~        | Report format: ~prompt~ (default), ~summary~, or ~json~ |
-| ~--filter~        | Restrict to ~format~, ~lint~, and/or ~test~ (repeatable or comma-separated) |
-| ~--changed-only~  | Limit file-aware tools to git changes (requires git) |
-| ~--force-fallback~ | Skip Bazel/Make and use language-specific tools |
+| Command   | Behavior |
+|-----------+----------|
+| ~inspect~ | Inspect a repository and emit a compact or ~--json~ profile |
+| ~plan~    | Show the staged execution plan without running tools |
+| ~check~   | Run read-only format, lint, typecheck, and test stages |
+| ~fix~     | Run mutating formatters and lint autofixers |
+| ~doctor~  | Check repo-relevant stacks, configs, and tool availability |
+| ~version~ | Print version information (supports ~--json~) |
+| ~update~  | Self-update via ~toolcli~ (~--check~, ~--ref~, ~--json~) |
+| ~skill~   | Manage the embedded agent skill (~install~, ~uninstall~, ~status~) |
+
+** inspect
+
+~devcheck inspect~ scans the repository once and reports repository
+metadata, guide files, build systems, language units, infra markers,
+top-level configs, classified tasks, CI verification commands, directory
+layout, and missing tools.
 
 #+BEGIN_SRC bash
-devcheck --format=summary        # short result for a person
-devcheck                         # default prompt report, for an agent
-devcheck --dry-run               # preview commands
-devcheck --filter=format         # formatters only
-devcheck --filter=lint,test      # lint and test
-devcheck --format=json           # machine-readable JSON
-devcheck --changed-only          # git-changed / untracked files
-devcheck --force-fallback -n     # preview language tools
-devcheck --dry-run ./path        # detect a specific directory
+devcheck inspect
+devcheck inspect --sections stack,tasks
+devcheck inspect --depth full
+devcheck inspect --json
 #+END_SRC
 
-~--format=summary~ for a dry-run on this repository:
+Valid ~--sections~ values (comma-separated) are ~stack~, ~tasks~, ~ci~,
+~layout~, ~configs~, and ~guides~. ~--depth~ accepts ~summary~ (default)
+or ~full~.
+
+Verified output of ~bazel run //devtools/devcheck/cmd/devcheck -- inspect .~
+on this repository:
 
 #+BEGIN_EXAMPLE
-DevCheck: 3 passed, 0 failed
-  dry-run make format
-  dry-run make lint
-  dry-run make test
+repo: experimental (git: main, monorepo)
+guides: .claude/CLAUDE.md, AGENTS.md, CLAUDE.md, devtools/AGENTS.md, devtools/CLAUDE.md, devtools/setup-dev/ansible/AGENTS.md, devtools/setup-dev/ansible/CLAUDE.md, docsync.yml, +3 more
+build: bazel (primary), make, make@codelab/csharp, make@codelab/proto, make@devtools/gh-nudge, make@devtools/repo-sync, +3 more
+stacks:
+  .: go 1.26.0 (782 files), python >=3.11 (26 files), shell (65 files) | pm: uv | deps: bubbletea, cobra, mypy, pytest, sqlite | cfg: go.mod, mypy, pyproject.toml, ruff, shellcheck
+  codelab/proto: protobuf (2 files) | cfg: buf.gen.yaml, buf.yaml
+  devtools/linters/pylinters: python >=3.11 (44 files) | pm: uv | cfg: pyproject.toml, pytest
+  devtools/linters/unnecessaryinterfaceassertion/testdata: go 1.21 (3 files) | cfg: go.mod
+  my-ts-project: typescript ^5.4.5 (4 files) | pm: npm | cfg: package.json, typescript
+infra: ansible:devtools/setup-dev/ansible, pkl:., pkl:devtools/gh-nudge/pkl, pkl:devtools/healthsnap/pkl, pkl:devtools/secretwatch/pkl
+configs: buf=codelab/proto/buf.yaml, buf.gen=codelab/proto/buf.gen.yaml, ruff=devtools/linters/pylinters/pyproject.toml, shellcheck=.shellcheckrc, typescript=my-ts-project/tsconfig.json
+tasks:
+  check: make check, make check (@devtools/setup-dev/ansible), make check (@spacemacs), make check-ansible-syntax (@devtools/setup-dev/ansible), make check-format, +1 more
+  format: bazel run //:format, make format, make format (@devtools/gh-nudge), make format (@devtools/repo-sync), make format (@my-ts-project), +4 more
+  lint: make lint, make lint (@devtools/gh-nudge), make lint (@devtools/repo-sync), make lint (@my-ts-project), npm run lint (@my-ts-project)
+  test: bazel test //..., make test, make test (@devtools/gh-nudge), make test (@devtools/repo-sync), make test (@my-ts-project), +2 more
+  build: bazel build //..., make build (@devtools/repo-sync)
+  generate: make generate (@codelab/proto), make generate (@devtools/setup-dev/ansible), make generate-ansible, make generate-ansible (@devtools/setup-dev/ansible), make generate-pkl, +1 more
+ci:
+  Bazel Tests / Run Bazel Tests with Coverage: bazel test //...; bazel coverage --combined_report=lcov //...; bazel test //...:all
+  Emacs Init Test / check: make check-spacemacs
+  Release / release: make install VERSION="$RELEASE_TAG"
+layout:
+  . (go, python, shell)
+  codelab (protobuf)
+  devtools (go, python)
+  my-ts-project (typescript)
+missing_tools:
+  black (python)
+  buf (buf.yaml, protobuf)
+  flake8 (python)
+  pyright (python)
+  pytest (python)
+  tsc (typescript)
+  ty (python)
 #+END_EXAMPLE
 
-The default ~--format=prompt~ report is written for an AI coding agent.
-The same dry-run looks like this:
+** plan
+
+~devcheck plan~ builds and prints the staged execution plan without
+invoking any tools. By default it plans read-only ~check~ mode; pass
+~--fix~ to preview mutating ~fix~ mode, or ~--direct~ to bypass
+build-system wrappers and preview per-unit language tools.
+
+#+BEGIN_SRC bash
+devcheck plan
+devcheck plan --fix
+devcheck plan --changed --direct
+devcheck plan --only format,lint --lang go
+devcheck plan --json
+#+END_SRC
+
+Verified output of ~bazel run //devtools/devcheck/cmd/devcheck -- plan .~
+on this repository (where a root ~Makefile~ defines ~check~):
 
 #+BEGIN_EXAMPLE
-🔧 DevCheck Report
-
-Repository Analysis:
-- Build System: make
-- Languages: go, python, typescript, javascript
-- Strategy: Dry-run; commands were not executed
-
-Tools that would run:
-⏳ make format - would run
-⏳ make lint - would run
-⏳ make test - would run
-
-Issues Found:
-none
-Next Steps for AI Agent:
-1. Re-run without --dry-run to execute the selected tools
-
-Status: dry-run (commands were not executed)
+plan: experimental (mode: check)
+stage 3: test
+  . [wrapper]: make check
 #+END_EXAMPLE
 
-* Detection
+Verified output of ~bazel run //devtools/devcheck/cmd/devcheck -- plan --fix .~:
 
-DevCheck scans the tree once (ignoring ~node_modules~, ~.git~, ~vendor~,
-~.venv~, ~venv~, and cache/build directories such as ~.ruff_cache~,
-~.pytest_cache~, ~.mypy_cache~, and ~bazel-*~), then chooses tools in
-this order:
+#+BEGIN_EXAMPLE
+plan: experimental (mode: fix)
+stage 1: format
+  . [wrapper]: make format
+stage 2: lint+typecheck
+  . [wrapper]: make fix
+#+END_EXAMPLE
 
-1. *Languages* (reported in canonical order ~go~, ~python~, ~typescript~,
-   ~javascript~) from files and config: Go (~go.mod~, ~*.go~), Python
-   (~pyproject.toml~, ~uv.lock~, ~requirements.txt~, ~setup.py~, ~setup.cfg~,
-   ~Pipfile~, ~*.py~), TypeScript (~tsconfig.json~, ~*.ts~, ~*.tsx~,
-   ~*.mts~, ~*.cts~), JavaScript (~*.js~, ~*.jsx~, ~*.mjs~, ~*.cjs~, or a
-   ~package.json~ that is not a TypeScript-only tree).
-2. *Build system* at the chosen directory depth: Bazel (~MODULE.bazel~,
-   ~BUILD.bazel~, ~WORKSPACE~) or Make (~Makefile~, ~makefile~,
-   ~GNUmakefile~). If both are present, Bazel wins only when format *and*
-   lint targets exist (~//tools:format~ or ~//:format~, and ~//tools:lint~
-   or ~//:lint~); otherwise Make is used. That is why this repository
-   reports Make: it has a Makefile with those targets and no ~//tools:lint~
-   or ~//:lint~. ~bazelisk~ is used when ~bazel~ is absent.
-3. *Probe* before listing a command: the binary must be on ~PATH~, Make
-   targets must appear in the Makefile, Bazel labels must exist in a
-   ~BUILD~ file, and JS/TS package-manager scripts (~bun~, ~pnpm~, ~yarn~,
-   or ~npm~ from lockfiles) are listed only when ~package.json~ defines
-   that script (and run in that ~package.json~'s directory).
+** check and fix
 
-For each requested type (format, lint, test) DevCheck runs *one* available
-command, preferring the build-system tool. ~--force-fallback~ skips
-~bazel~/~bazelisk~ and ~make~ and takes the first language tool instead
-(Go, then Python, then JavaScript/TypeScript).
+~devcheck check~ runs read-only verification; ~devcheck fix~ runs
+mutating formatters and lint autofixers. Execution is organized into
+up to three sequential stages (unless unified ~make check~ or
+~just check~ handles full read-only ~check~):
 
-Language fallbacks when the binary exists:
+1. *Stage 1 (~format~)*: formatting checks (~check~) or auto-formatting (~fix~).
+2. *Stage 2 (~lint+typecheck~)*: linters and typecheckers (or autofixers in ~fix~ mode).
+3. *Stage 3 (~test~)*: test suites (skipped in ~fix~ mode).
 
-| Language | Format                                                       | Lint                                                                                                    | Test                                                             |
-|----------+--------------------------------------------------------------+---------------------------------------------------------------------------------------------------------+------------------------------------------------------------------|
-| Go       | ~gofumpt~, then ~gofmt~                                      | ~golangci-lint~ (v2 JSON), then [[file:../linters/README.org][unnecessary-interface-assertion-linter]], then ~go vet~ | ~go test~                                                        |
-| Python   | ~ruff format~, then ~black~, then ~uv run --no-sync ruff~    | ~ruff check~, then ~flake8~, then ~uv run --no-sync ruff~                                               | ~pytest~, ~python3 -m unittest~, ~python -m unittest~, ~uv run~ |
-| JS/TS    | ~<pm> run format~, ~biome format~ (with config), ~prettier~ | ~<pm> run lint~, ~biome lint~ (with config), ~eslint~                                                   | ~<pm> test~, ~bun test~ (with ~bun.lock~), ~jest~, ~mocha~       |
+#+BEGIN_SRC bash
+devcheck check                      # full read-only check
+devcheck check --changed            # scope to working tree changes + untracked files
+devcheck check --staged             # scope to staged index changes
+devcheck check --base origin/main   # scope to merge-base diff vs origin/main
+devcheck check --direct --only lint # run language linters directly
+devcheck check --fail-fast          # stop after the first failing stage
+devcheck fix --changed              # auto-format and autofix changed files
+#+END_SRC
 
-Structured issue parsing supports ~golangci-lint~ (v2 JSON),
-~unnecessary-interface-assertion-linter~, ~ruff check~, ~eslint~, and
-~biome lint~. Other tools report their exit code and raw output on
-failure.
+** doctor
 
-~--changed-only~ finds git changes (working tree and untracked files,
-excluding deleted paths, relative to the target directory even inside a
-subpath of a repository). Tools receive matching files or Go package
-directories (~gofumpt~, ~ruff~, ~prettier~, ~eslint~, ~biome~ receive
-matching files; ~golangci-lint~, ~unnecessary-interface-assertion-linter~,
-~go vet~, ~go test~ receive deduplicated package directories or ~./...~ on
-~go.mod~ changes; ~pytest~ receives test files when only test files
-changed and runs the suite when non-test Python files changed). Bazel and
-Make still run their full targets. A non-build-system tool is skipped
-when no changed files match its language.
+~devcheck doctor~ inspects the target repository and verifies whether
+the tools needed for its detected stacks and root build systems are on
+~PATH~, and validates ~.devcheck.yaml~ if present.
+
+#+BEGIN_SRC bash
+devcheck doctor
+devcheck doctor --offline --json
+#+END_SRC
+
+** Flag reference
+
+| Flag           | Commands                         | Meaning |
+|----------------+----------------------------------+---------|
+| ~--json~       | ~inspect~, ~plan~, ~check~, ~fix~, ~doctor~ | Emit deterministic JSON output |
+| ~--sections~   | ~inspect~                        | Comma-separated sections (~stack,tasks,ci,layout,configs,guides~) |
+| ~--depth~      | ~inspect~                        | Detail level: ~summary~ (default) or ~full~ |
+| ~--config~     | ~inspect~, ~plan~, ~check~, ~fix~, ~doctor~ | Path to ~.devcheck.yaml~ configuration file |
+| ~--only~       | ~plan~, ~check~, ~fix~           | Restrict phases (~format~, ~lint~, ~typecheck~, ~test~); repeatable or comma-separated |
+| ~--lang~       | ~plan~, ~check~, ~fix~           | Filter by language (e.g. ~go~, ~python~, ~typescript~, ~rust~); repeatable or comma-separated |
+| ~--unit~       | ~plan~, ~check~, ~fix~           | Filter by unit path; repeatable or comma-separated |
+| ~--direct~     | ~plan~, ~check~, ~fix~           | Skip build-system wrappers and run language tools directly |
+| ~--changed~    | ~plan~, ~check~, ~fix~           | Scope to working tree changes vs ~HEAD~ plus untracked files |
+| ~--staged~     | ~plan~, ~check~, ~fix~           | Scope to staged index changes vs ~HEAD~ |
+| ~--base~       | ~plan~, ~check~, ~fix~           | Scope to merge-base diff vs git ref |
+| ~--fix~        | ~plan~                           | Preview mutating ~fix~ mode instead of read-only ~check~ mode |
+| ~--fail-fast~  | ~check~, ~fix~                   | Halt remaining stages when an earlier stage fails |
+| ~--verbose~, ~-v~ | ~check~, ~fix~                | Show full raw tool output |
+| ~--max-issues~ | ~check~, ~fix~                   | Maximum diagnostics to display (default 25; 0 uses default) |
+| ~--all~        | ~check~, ~fix~                   | Display all diagnostics without grouping or truncation |
+| ~--offline~    | ~doctor~                         | Skip network-dependent checks for ~toolcli~ compatibility |
+
+* Detection and Language Support
+
+DevCheck indexes the repository in a single pass using ~git ls-files~
+when inside a git repository (falling back to a ~.gitignore~-aware walk
+that skips ~node_modules~, ~.git~, ~vendor~, ~.venv~, ~venv~, cache,
+and ~bazel-*~ directories, plus any ~ignore~ globs in ~.devcheck.yaml~).
+
+** Languages and tools
+
+When running directly (~--direct~, language/unit filters, git-scoped
+runs, or repos without matching wrapper targets), DevCheck selects the
+first available tool per unit, language, and phase in priority order:
+
+| Language   | Detection markers | Format | Lint | Typecheck | Test |
+|------------+-------------------+--------+------+-----------+------|
+| Go         | ~go.mod~, ~go.work~, ~*.go~ | ~gofumpt~, ~gofmt~ | ~golangci-lint~, ~go vet~, [[file:../linters/README.org][unnecessary-interface-assertion-linter]] | ~go build ./...~ | ~go test -json~ |
+| Python     | ~pyproject.toml~, ~uv.lock~, ~requirements.txt~, ~setup.py~, ~setup.cfg~, ~Pipfile~, ~*.py~ | ~ruff format~, ~black~, ~uv run --no-sync ruff format~ | ~ruff check~, ~flake8~, ~uv run --no-sync ruff check~ | ~mypy~, ~pyright~, ~ty~, ~uv run --no-sync mypy~ | ~pytest~, ~python3 -m unittest~, ~uv run --no-sync pytest~ |
+| JS/TS      | ~package.json~, ~tsconfig.json~, ~pnpm-workspace.yaml~, ~*.ts(x)/mts/cts~, ~*.js(x)/mjs/cjs~ | ~biome format~, ~prettier~ | ~biome lint~, ~eslint~ | ~tsc --noEmit~ | ~<pm> test~, ~bun test~, ~vitest~, ~jest~, ~mocha~ |
+| Rust       | ~Cargo.toml~, ~rust-toolchain.toml~, ~*.rs~ | ~cargo fmt~ | ~cargo clippy~ | ~cargo check~ | ~cargo test~ |
+| Shell      | ~*.sh~, ~*.bash~, ~*.zsh~, or shell shebangs | ~shfmt~ | ~shellcheck~ | -- | -- |
+| Protobuf   | ~buf.yaml~, ~buf.gen.yaml~, ~*.proto~ | ~buf format~ | ~buf lint~ | -- | -- |
+
+Notes on JS/TS package managers (~bun~, ~pnpm~, ~yarn~, ~npm~): in
+read-only ~check~ mode, direct planning avoids ~package.json~ ~format~
+and ~lint~ scripts because they are frequently wired to mutating commands
+such as ~prettier --write~, preferring ~biome~ / ~prettier~ / ~eslint~
+check invocations instead.
+
+** Build systems, task runners, CI, and infra
+
+- *Make*: ~Makefile~, ~makefile~, ~GNUmakefile~ (including recursive ~include~ files).
+- *Bazel*: ~MODULE.bazel~, ~WORKSPACE~, ~WORKSPACE.bazel~, ~BUILD.bazel~, ~BUILD~ (uses ~bazel~, falling back to ~bazelisk~; probes ~//tools:format~, ~//:format~, ~//tools:lint~, ~//:lint~, ~//...~).
+- *Just*: ~justfile~, ~.justfile~, ~Justfile~.
+- *Task*: ~Taskfile.yml~, ~Taskfile.yaml~.
+- *mise*: ~mise.toml~, ~.mise.toml~.
+- *Git hooks*: ~.pre-commit-config.yaml~ (~pre-commit~), ~lefthook.yml~ / ~lefthook.yaml~ (~lefthook~).
+- *CI workflows*: ~.github/workflows/*.yml~ and ~*.yaml~ (extracts verification commands per workflow job).
+- *Infra markers*: ~ansible~, ~docker~, ~helm~, ~kubernetes~, ~nix~, ~pkl~, ~terraform~.
+
+When running full ~devcheck check~ with no filters, no git scope, and no
+~.devcheck.yaml~ phase overrides, a root ~make check~ or ~just check~
+target runs as a unified wrapper. Otherwise DevCheck resolves per-phase
+wrappers (~make~ / ~bazel~ / ~just~) or runs per-unit direct tools.
+
+** Git-diff scoping
+
+~--changed~, ~--staged~, and ~--base <ref>~ are mutually exclusive and
+require a git repository:
+
+- *Direct file/package tools* (~gofumpt~, ~ruff~, ~shfmt~, ~shellcheck~, ~prettier~, ~eslint~, ~biome~, ~buf format~, ~mypy~, ~pyright~, ~ty~) receive only matching changed files; Go package tools (~golangci-lint~, ~go vet~, ~go build~, ~go test~) receive changed package directories (or ~./...~ when ~go.mod~ or ~go.work~ changes); ~pytest~ receives changed test files when only test files changed and runs the unit suite when non-test Python files changed.
+- *Bazel*: maps changed files to the nearest enclosing Bazel package (~//<pkg>/...~, or ~//...~ on ~MODULE.bazel~ / ~WORKSPACE~ changes) and runs direct ~test~ steps for any changed files outside Bazel packages.
+- Unmatched units or languages are skipped with ~no matching changed files~.
+
+* Structured Output and Diagnostics
+
+DevCheck normalizes findings from supported tools into structured
+diagnostics (with file, line, column, severity, code/rule, and message)
+for both compact text and ~--json~ reports:
+
+- *Formatters*: ~format-files~ (~gofumpt~, ~gofmt~, ~shfmt~).
+- *Linters*: ~golangci-lint~ (v2 JSON), ~unnecessary-interface-assertion-linter~ (~--json~), ~ruff~ (~--output-format json~), ~eslint~ (~--format json~), ~biome~ (~--reporter=json~), ~shellcheck~ (~-f json~), ~buf~ (~--error-format=json~), ~cargo-clippy~ (~--message-format=json~).
+- *Typecheckers*: ~go-vet~, ~go-build~, ~tsc~, ~mypy~, ~pyright~, ~ty~.
+- *Tests*: ~go-test~ (~go test -json~), ~pytest~, ~js-test~ (~bun test~, ~vitest~, ~jest~), ~cargo-test~.
+
+To keep output concise for coding agents, compact reports cap total
+displayed diagnostics at ~--max-issues~ (default 25) and group repeated
+issues sharing the same tool and code (when more than 5 match, showing
+the first 3 samples). Pass ~--all~ to disable grouping and truncation,
+~--verbose~ (~-v~) to include raw tool output, or ~--json~ for full
+machine-readable output. Tools without a structured parser emit a smart
+failure excerpt on failure.
+
+* Configuration (.devcheck.yaml)
+
+DevCheck optionally loads ~.devcheck.yaml~ or ~.devcheck.yml~ from the
+target directory, or an explicit file via ~--config <path>~. Unknown
+YAML fields are rejected.
+
+#+BEGIN_SRC yaml
+version: 1
+
+# Additional doublestar globs excluded from indexing
+ignore:
+  - "testdata/**"
+  - "dist/**"
+
+# Tool names or executable names to suppress globally
+disable_tools:
+  - flake8
+  - black
+
+# Repository-wide phase command overrides (for non-direct, non-git-scoped runs)
+phases:
+  test:
+    check: ["go", "test", "./..."]
+
+# Unit-specific overrides or exclusions
+units:
+  - path: tools/legacy
+    disable: true
+  - path: services/api
+    languages: ["python"]
+    phases:
+      lint:
+        check: ["uv", "run", "ruff", "check", "."]
+        fix: ["uv", "run", "ruff", "check", "--fix", "."]
+
+# Customize devcheck inspect output
+inspect:
+  hide_tasks:
+    - "internal-*"
+  notes:
+    - "Run make check before pushing to main."
+#+END_SRC
 
 * Fit with factory, docsync, and genfiles
 
-~devcheck~ is a standalone code-check runner with no dependency on
-~factory~, ~docsync~, ~genfiles~, ~herdr~, or ~agentbus~:
+~devcheck~ is a standalone inspection and check runner with no
+dependency on ~factory~, ~docsync~, ~genfiles~, ~herdr~, or ~agentbus~:
 
-- *Scope*: ~devcheck~ runs repository formatters, linters, and tests.
+- *Scope*: ~devcheck~ discovers repository stacks/tasks and runs format, lint, typecheck, and test stages.
 - *Non-overlaps*:
   - [[https://github.com/chorong-sh/chorong/blob/main/docsync/README.md][docsync]] checks whether documentation is likely stale relative to changed files (~docsync.yml~). ~devcheck~ does not inspect doc mappings.
   - [[https://github.com/chorong-sh/chorong/blob/main/genfiles/README.md][genfiles]] validates ~generated_files.yaml~ and ~.gitattributes~ (~linguist-generated~) so linters and review tools handle generated files cleanly. ~devcheck~ does not inspect generated-file manifests.
   - [[https://github.com/chorong-sh/chorong/blob/main/factory/README.md][factory]] (~factory verify~) checks git worktree cleanliness, stash count, base-branch freshness, and PR template compliance before settling an issue. It does not invoke formatters, linters, or tests directly, so ~devcheck~ complements it as a standalone check command.
-- *Current limitations*:
-  - Runs at most one tool per type (~format~, ~lint~, ~test~); in a polyglot repo without a unified ~Makefile~ or Bazel targets, fallback tools cover only the highest-priority detected language unless scoped to a subdirectory or filtered.
 
 * Exit codes
 
 | Code | Meaning |
 |------+---------|
-|    0 | Help, dry-run, or every executed tool succeeded |
-|    1 | Detection/execution error, or at least one tool failed |
-|    2 | Invalid flags or extra arguments |
-
-Dry-run always exits 0 after a successful detect/plan, even if the commands
-would fail when run.
+|    0 | Help, ~version~, ~inspect~, ~plan~, or ~check~/~fix~/~doctor~ succeeded |
+|    1 | Runtime/config error, any executed step failed, or ~doctor~ found missing required tools |
+|    2 | Unknown subcommand, invalid flags, or unexpected extra arguments |
 
 * Standard CLI protocol
 
-~devcheck~ implements ~version [--json]~, ~update [--check] [--ref <ref>] [--json]~, ~doctor [--json] [--offline]~, and ~skill [install|uninstall|status ...]~.
+~devcheck~ implements ~toolcli~ conventions: ~version [--json]~,
+~update [--check] [--ref <ref>] [--json]~, ~doctor [--json] [--offline] [--config <path>]~,
+and ~skill [install|uninstall|status ...]~.

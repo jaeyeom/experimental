@@ -41,7 +41,7 @@ Each tool has its own README. Start with the one-line summaries below.
 |------------------+----------------------------------------------------------------+--------------+----------------------------------------------------+----------------------------------------------|
 | agent-pool       | MCP producer-consumer broker for pooled coding agent work      | experimental | make install                                       | [[file:agent-pool/README.org][README]]       |
 | ascii-art        | Draw an ASCII box; gantt-chart and graph-viz are planned       | experimental | bazel build //devtools/ascii-art/cmd/box-renderer  | [[file:ascii-art/README.org][README]]        |
-| devcheck         | Run the format, lint, and test tools a repo already has        | experimental | make install                                       | [[file:devcheck/README.org][README]]         |
+| devcheck         | Inspect repo stacks and run staged format/lint/typecheck/test  | experimental | make install                                       | [[file:devcheck/README.org][README]]         |
 | diskreclaim      | Reclaim safe rebuildable caches above a floor; growth alarm    | experimental | go install ./devtools/diskreclaim/cmd/diskreclaim  | [[file:diskreclaim/README.org][README]]      |
 | diskwatch        | Warn when a filesystem is low, without deleting files          | experimental | go install ./devtools/diskwatch/cmd/diskwatch      | [[file:diskwatch/README.org][README]]        |
 | fork-keeper      | Rebase a personal fork on upstream and open a review           | experimental | make install                                       | [[file:fork-keeper/README.md][README]]       |

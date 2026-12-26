@@ -392,26 +392,41 @@ rules:
         why: "package summary"
 
   # --- devcheck / linters ---
-  - match: ["devtools/devcheck/cmd/**", "devtools/devcheck/internal/runner/**"]
+  - match: ["devtools/devcheck/cmd/**"]
     docs:
       - path: devtools/devcheck/README.org
-        section: "* Usage"
-        why: "--dry-run/--filter/--format/--changed-only/--force-fallback"
+        section: "* Commands and Usage"
+        why: "CLI subcommands (inspect/plan/check/fix/doctor), flags, and agent skill"
       - path: devtools/devcheck/README.org
         section: "* Exit codes"
         why: "CLI exit codes"
+      - path: devtools/README.org
+        section: "* Tools"
+        why: "devcheck summary"
 
-  - match: ["devtools/devcheck/internal/detector/**"]
+  - match: ["devtools/devcheck/internal/exec/**", "devtools/devcheck/internal/plan/**"]
     docs:
       - path: devtools/devcheck/README.org
-        section: "* Detection"
-        why: "project/build-system detection"
+        section: "* Commands and Usage"
+        why: "staged execution, git scoping, and plan building"
 
-  - match: ["devtools/devcheck/internal/config/**"]
+  - match: ["devtools/devcheck/internal/profile/**", "devtools/devcheck/internal/repo/**", "devtools/devcheck/internal/stack/**"]
     docs:
       - path: devtools/devcheck/README.org
-        section: "* Overview"
-        why: "config types for detected tools"
+        section: "* Detection and Language Support"
+        why: "repo indexing, language/build/task/CI detection, and tool specs"
+
+  - match: ["devtools/devcheck/internal/parse/**", "devtools/devcheck/internal/render/**"]
+    docs:
+      - path: devtools/devcheck/README.org
+        section: "* Structured Output and Diagnostics"
+        why: "structured parsers, issue budgeting, and compact/JSON rendering"
+
+  - match: ["devtools/devcheck/internal/usercfg/**"]
+    docs:
+      - path: devtools/devcheck/README.org
+        section: "* Configuration (.devcheck.yaml)"
+        why: ".devcheck.yaml schema and overrides"
 
   - match: ["devtools/linters/cmd/org-lint/**"]
     docs:
