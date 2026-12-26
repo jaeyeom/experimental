@@ -506,6 +506,7 @@ func jsTestToolSpecs(dir, lang, pm string, exts, frameworks []string, scripts ma
 			ChangedMode: ChangedNone,
 			Extensions:  exts,
 			Timeout:     3 * time.Minute,
+			ParserName:  "js-test",
 			Dir:         dir,
 			RequiredBy:  []string{lang, "bun"},
 		})
@@ -520,6 +521,7 @@ func jsTestToolSpecs(dir, lang, pm string, exts, frameworks []string, scripts ma
 			ChangedMode: ChangedNone,
 			Extensions:  exts,
 			Timeout:     3 * time.Minute,
+			ParserName:  "js-test",
 			Dir:         dir,
 			RequiredBy:  []string{lang, "vitest"},
 		})
@@ -534,6 +536,7 @@ func jsTestToolSpecs(dir, lang, pm string, exts, frameworks []string, scripts ma
 			ChangedMode: ChangedNone,
 			Extensions:  exts,
 			Timeout:     3 * time.Minute,
+			ParserName:  "js-test",
 			Dir:         dir,
 			RequiredBy:  []string{lang},
 		})

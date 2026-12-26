@@ -62,6 +62,7 @@ func TestInvalidSubcommandsAndFlagsExitTwo(t *testing.T) {
 		{"plan", "--only", "docs"},
 		{"plan", "--changed", "--staged"},
 		{"check", "a", "b"},
+		{"check", "--max-issues", "-1"},
 		{"fix", "--bogus"},
 		{"doctor", "a", "b"},
 	}
@@ -164,6 +165,33 @@ func TestCheckAndFixSubcommands(t *testing.T) {
 	}
 	if rep.Mode != plan.ModeFix || rep.Passed != 2 || rep.Failed != 0 {
 		t.Fatalf("unexpected fix report: %+v", rep)
+	}
+
+	// Verify --max-issues and --all flags are accepted on check.
+	capMock := executor.NewMockExecutor()
+	capMock.ExpectCommand("gofumpt").
+		WillReturn(&executor.ExecutionResult{
+			Command: "gofumpt", ExitCode: 0, Output: "a.go\nb.go\nc.go\n",
+			StartTime: now, EndTime: now,
+		}, nil).Once().Build()
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"check", "--only", "format", "--max-issues", "1", dir}, &stdout, &stderr, capMock)
+	if code != 1 || !strings.Contains(stdout.String(), "... and 2 more (pass --all or --json)") {
+		t.Fatalf("check --max-issues 1: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	allMock := executor.NewMockExecutor()
+	allMock.ExpectCommand("gofumpt").
+		WillReturn(&executor.ExecutionResult{
+			Command: "gofumpt", ExitCode: 0, Output: "a.go\nb.go\nc.go\n",
+			StartTime: now, EndTime: now,
+		}, nil).Once().Build()
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"check", "--only", "format", "--all", dir}, &stdout, &stderr, allMock)
+	if code != 1 || !strings.Contains(stdout.String(), "c.go") || strings.Contains(stdout.String(), "pass --all or --json") {
+		t.Fatalf("check --all: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
 

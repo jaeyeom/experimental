@@ -212,3 +212,68 @@ func TestWriteDoctorCompactAndJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteReportDedupeSortGroupBudgetAndExcerpt(t *testing.T) {
+	diags := []profile.Diagnostic{
+		{Kind: profile.DiagnosticLint, Tool: "eslint", File: "b.ts", Line: 10, Code: "no-console", Severity: profile.SeverityWarning, Message: "warn msg"},
+		{Kind: profile.DiagnosticLint, Tool: "eslint", File: "a.ts", Line: 2, Code: "no-console", Severity: profile.SeverityWarning, Message: "warn dup"},
+		{Kind: profile.DiagnosticLint, Tool: "eslint", File: "a.ts", Line: 2, Code: "no-console", Severity: profile.SeverityWarning, Message: "warn dup"},
+		{Kind: profile.DiagnosticLint, Tool: "ruff", File: "a.py", Line: 1, Code: "F401", Severity: profile.SeverityError, Message: "unused 1"},
+		{Kind: profile.DiagnosticLint, Tool: "ruff", File: "b.py", Line: 1, Code: "F401", Severity: profile.SeverityError, Message: "unused 2"},
+		{Kind: profile.DiagnosticLint, Tool: "ruff", File: "c.py", Line: 1, Code: "F401", Severity: profile.SeverityError, Message: "unused 3"},
+		{Kind: profile.DiagnosticLint, Tool: "ruff", File: "d.py", Line: 1, Code: "F401", Severity: profile.SeverityError, Message: "unused 4"},
+		{Kind: profile.DiagnosticLint, Tool: "ruff", File: "e.py", Line: 1, Code: "F401", Severity: profile.SeverityError, Message: "unused 5"},
+		{Kind: profile.DiagnosticLint, Tool: "ruff", File: "f.py", Line: 1, Code: "F401", Severity: profile.SeverityError, Message: "unused 6"},
+	}
+	report := &exec.RunReport{
+		Root:   "/repo",
+		Name:   "demo",
+		Mode:   plan.ModeCheck,
+		Failed: 2,
+		Stages: []exec.StageResult{
+			{
+				Number: 2, Name: "lint+typecheck",
+				Steps: []exec.StepResult{
+					{Step: plan.Step{Name: "lint", Dir: "."}, Status: exec.StatusFailed, ExitCode: 1, Diagnostics: diags},
+					{Step: plan.Step{Name: "make-test", Dir: "."}, Status: exec.StatusFailed, ExitCode: 2, FailureExcerpt: "smart excerpt line", RawOutput: "raw ignored"},
+				},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := WriteReportWithOptions(&buf, report, ReportOptions{MaxIssues: 4}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	// Errors come before warnings, group collapses 6 ruff:F401 to 3, cap leaves 1 warning, 4 omitted.
+	errPos := strings.Index(out, "[ruff:F401] 6 issues (showing 3):")
+	warnPos := strings.Index(out, "a.ts:2: warning: warn dup [eslint]")
+	if errPos < 0 || warnPos < 0 || errPos > warnPos {
+		t.Fatalf("expected grouped errors before warning:\n%s", out)
+	}
+	for _, want := range []string{
+		"smart excerpt line",
+		"... and 4 more (pass --all or --json)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "raw ignored") || strings.Contains(out, "unused 4") {
+		t.Errorf("report leaked unexpected content:\n%s", out)
+	}
+
+	// --all disables grouping and capping.
+	buf.Reset()
+	if err := WriteReportWithOptions(&buf, report, ReportOptions{ShowAll: true}); err != nil {
+		t.Fatal(err)
+	}
+	allOut := buf.String()
+	if !strings.Contains(allOut, "unused 6") || !strings.Contains(allOut, "warn msg") || strings.Contains(allOut, "pass --all or --json") {
+		t.Fatalf("--all output unexpected:\n%s", allOut)
+	}
+	if strings.Count(allOut, "warn dup") != 1 {
+		t.Fatalf("expected dedupe even with --all:\n%s", allOut)
+	}
+}

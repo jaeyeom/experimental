@@ -267,6 +267,7 @@ filegroup(
         "//devtools/contacts/cmd/contacts:go_srcs",
         "//devtools/devcheck/cmd/devcheck:go_srcs",
         "//devtools/devcheck/internal/exec:go_srcs",
+        "//devtools/devcheck/internal/parse:go_srcs",
         "//devtools/devcheck/internal/plan:go_srcs",
         "//devtools/devcheck/internal/profile:go_srcs",
         "//devtools/devcheck/internal/render:go_srcs",

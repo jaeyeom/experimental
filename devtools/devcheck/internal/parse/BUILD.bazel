@@ -1,0 +1,36 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "excerpt.go",
+        "format.go",
+        "linters.go",
+        "parse.go",
+        "tests.go",
+        "typecheck.go",
+    ],
+    importpath = "github.com/jaeyeom/experimental/devtools/devcheck/internal/parse",
+    visibility = ["//devtools/devcheck:__subpackages__"],
+    deps = [
+        "//devtools/devcheck/internal/profile:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["parse_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//devtools/devcheck/internal/profile:go_default_library",
+    ],
+)
+
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//tools/lint:__pkg__"],
+)

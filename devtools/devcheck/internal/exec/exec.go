@@ -4,10 +4,12 @@ package exec
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/parse"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/plan"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
 	executor "github.com/jaeyeom/go-cmdexec"
@@ -29,14 +31,15 @@ const (
 
 // StepResult captures the outcome of executing one plan.Step.
 type StepResult struct {
-	Step        plan.Step            `json:"step"`
-	Status      StepStatus           `json:"status"`
-	ExitCode    int                  `json:"exitCode"`
-	Duration    time.Duration        `json:"-"`
-	DurationMS  int64                `json:"durationMs"`
-	Diagnostics []profile.Diagnostic `json:"diagnostics,omitempty"`
-	RawOutput   string               `json:"rawOutput,omitempty"`
-	Error       string               `json:"error,omitempty"`
+	Step           plan.Step            `json:"step"`
+	Status         StepStatus           `json:"status"`
+	ExitCode       int                  `json:"exitCode"`
+	Duration       time.Duration        `json:"-"`
+	DurationMS     int64                `json:"durationMs"`
+	Diagnostics    []profile.Diagnostic `json:"diagnostics,omitempty"`
+	FailureExcerpt string               `json:"failureExcerpt,omitempty"`
+	RawOutput      string               `json:"rawOutput,omitempty"`
+	Error          string               `json:"error,omitempty"`
 }
 
 // StageResult groups the step results for a single stage.
@@ -248,48 +251,64 @@ func buildStepResult(step plan.Step, res *executor.ExecutionResult, elapsed time
 		DurationMS: elapsed.Milliseconds(),
 		Status:     StatusPassed,
 	}
+	tool := step.Name
+	if tool == "" {
+		tool = step.Command
+	}
 	if isListFormatFailure(step, res) {
 		sr.Status = StatusFailed
 		sr.ExitCode = 1
-		sr.Diagnostics = listFormatDiagnostics(step, res.Output)
+		sr.Diagnostics = parse.Parse(parse.Input{
+			ParserName: "format-files",
+			Tool:       tool,
+			Unit:       step.Unit,
+			Kind:       profile.DiagnosticFormat,
+			Stdout:     res.Output,
+		})
 	} else if res.ExitCode != 0 {
 		sr.Status = StatusFailed
+		sr.Diagnostics = parse.Parse(parse.Input{
+			ParserName: step.ParserName,
+			Tool:       tool,
+			Unit:       step.Unit,
+			Kind:       kindForPhase(step.Phase),
+			Stdout:     res.Output,
+			Stderr:     res.Stderr,
+		})
 	}
 	if sr.Status == StatusFailed || verbose {
 		sr.RawOutput = combineOutput(res.Output, res.Stderr)
 	}
+	if sr.Status == StatusFailed && len(sr.Diagnostics) == 0 && sr.RawOutput != "" {
+		sr.FailureExcerpt = parse.ExtractFailureExcerpt(sr.RawOutput)
+	}
 	return sr
 }
 
-// isListFormatFailure detects gofumpt -l / gofmt -l exiting 0 while reporting unformatted files on stdout.
+// isListFormatFailure detects formatters in -l mode exiting 0 while reporting unformatted files on stdout.
 func isListFormatFailure(step plan.Step, res *executor.ExecutionResult) bool {
 	if step.Mode != plan.ModeCheck || res.ExitCode != 0 {
 		return false
 	}
-	if step.Command != "gofumpt" && step.Command != "gofmt" {
-		return false
-	}
-	return strings.TrimSpace(res.Output) != ""
+	isFormatList := step.ParserName == "format-files" ||
+		step.Command == "gofumpt" || step.Command == "gofmt" ||
+		(step.Command == "shfmt" && slices.Contains(step.Args, "-l"))
+	return isFormatList && strings.TrimSpace(res.Output) != ""
 }
 
-func listFormatDiagnostics(step plan.Step, stdout string) []profile.Diagnostic {
-	var diags []profile.Diagnostic
-	for _, raw := range strings.Split(stdout, "\n") {
-		file := strings.TrimSpace(raw)
-		if file == "" {
-			continue
-		}
-		diags = append(diags, profile.Diagnostic{
-			Kind:     profile.DiagnosticFormat,
-			Tool:     step.Command,
-			Unit:     step.Unit,
-			File:     file,
-			Severity: profile.SeverityError,
-			Message:  "file is not formatted",
-			Fixable:  true,
-		})
+func kindForPhase(phase profile.Phase) profile.DiagnosticKind {
+	switch phase {
+	case profile.PhaseFormat:
+		return profile.DiagnosticFormat
+	case profile.PhaseLint:
+		return profile.DiagnosticLint
+	case profile.PhaseTypecheck:
+		return profile.DiagnosticTypecheck
+	case profile.PhaseTest:
+		return profile.DiagnosticTest
+	default:
+		return profile.DiagnosticBuild
 	}
-	return diags
 }
 
 func combineOutput(stdout, stderr string) string {

@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/jaeyeom/experimental/devtools/devcheck/internal/exec",
     visibility = ["//devtools/devcheck:__subpackages__"],
     deps = [
+        "//devtools/devcheck/internal/parse:go_default_library",
         "//devtools/devcheck/internal/plan:go_default_library",
         "//devtools/devcheck/internal/profile:go_default_library",
         "@com_github_jaeyeom_go_cmdexec//:go_default_library",

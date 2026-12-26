@@ -354,3 +354,69 @@ func taskNames(tasks []profile.Task) []string {
 	}
 	return names
 }
+
+func TestToolSpecsWireMachineReadableFlagsAndParsers(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureFile(t, root, "go.mod", "module example.com/all\n")
+	writeFixtureFile(t, root, "main.go", "package main\n")
+	writeFixtureFile(t, root, "uv.lock", "version = 1\n")
+	writeFixtureFile(t, root, "pyproject.toml", "[project]\nname = \"py\"\n")
+	writeFixtureFile(t, root, "app.py", "x = 1\n")
+	writeFixtureFile(t, root, "bun.lock", "")
+	writeFixtureFile(t, root, "package.json", `{"devDependencies":{"vitest":"2.0.0","jest":"29.0.0"}}`)
+	writeFixtureFile(t, root, "index.ts", "export const x = 1;\n")
+	writeFixtureFile(t, root, "Cargo.toml", "[package]\nname = \"rs\"\n")
+	writeFixtureFile(t, root, "src/lib.rs", "")
+	writeFixtureFile(t, root, "run.sh", "#!/bin/sh\n")
+	writeFixtureFile(t, root, "buf.yaml", "version: v2\n")
+	writeFixtureFile(t, root, "api.proto", "syntax = \"proto3\";\n")
+
+	idx, err := repo.Open(context.Background(), root, repo.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, specs, err := DefaultRegistry().Inspect(idx, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]ToolSpec, len(specs))
+	for _, s := range specs {
+		byName[s.Name] = s
+	}
+
+	checks := []struct {
+		name   string
+		parser string
+		args   []string
+	}{
+		{"gofumpt", "format-files", []string{"-l", "."}},
+		{"gofmt", "format-files", []string{"-l", "."}},
+		{"shfmt", "format-files", []string{"-l"}},
+		{"golangci-lint", "golangci-lint", []string{"run", "--timeout=30s", "--output.json.path=stdout", "--show-stats=false"}},
+		{"go-test", "go-test", []string{"test", "-json", "./..."}},
+		{"ruff-check", "ruff", []string{"check", "--output-format", "json"}},
+		{"pytest", "pytest", []string{"--tb=short", "-q"}},
+		{"uv-pytest", "pytest", []string{"run", "--no-sync", "pytest", "--tb=short", "-q"}},
+		{"eslint", "eslint", []string{"--format", "json", "."}},
+		{"bun-test", "js-test", []string{"test"}},
+		{"vitest", "js-test", []string{"run"}},
+		{"jest", "js-test", nil},
+		{"cargo-clippy", "cargo-clippy", []string{"clippy", "--all-targets", "--message-format=json"}},
+		{"cargo-test", "cargo-test", []string{"test"}},
+		{"shellcheck", "shellcheck", []string{"-f", "json"}},
+		{"buf-lint", "buf", []string{"lint", "--error-format=json"}},
+	}
+	for _, want := range checks {
+		spec, ok := byName[want.name]
+		if !ok {
+			t.Errorf("missing spec %q", want.name)
+			continue
+		}
+		if spec.ParserName != want.parser {
+			t.Errorf("%s: ParserName = %q, want %q", want.name, spec.ParserName, want.parser)
+		}
+		if !slices.Equal(spec.CheckArgs, want.args) {
+			t.Errorf("%s: CheckArgs = %v, want %v", want.name, spec.CheckArgs, want.args)
+		}
+	}
+}

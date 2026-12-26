@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -211,5 +212,75 @@ func TestRunExecutorErrorAndNilResult(t *testing.T) {
 	}
 	if report.Stages[0].Steps[0].Error != "exec failed" || report.Stages[0].Steps[1].Error != "executor returned nil result" {
 		t.Fatalf("unexpected errors: %+v", report.Stages[0].Steps)
+	}
+}
+
+func TestRunStructuredParsingAndFailureExcerptFallback(t *testing.T) {
+	now := time.Now()
+	p := &plan.ExecutionPlan{
+		Root: "/repo",
+		Name: "parse",
+		Mode: plan.ModeCheck,
+		Stages: []plan.Stage{
+			{
+				Number: 1, Name: "format",
+				Steps: []plan.Step{
+					{Name: "shfmt", Phase: profile.PhaseFormat, Unit: ".", Dir: ".", Command: "shfmt", Args: []string{"-l"}, ParserName: "format-files", Mode: plan.ModeCheck},
+				},
+			},
+			{
+				Number: 2, Name: "lint+typecheck",
+				Steps: []plan.Step{
+					{Name: "ruff-check", Phase: profile.PhaseLint, Unit: "py", Dir: "py", Command: "ruff", ParserName: "ruff", Mode: plan.ModeCheck},
+					{Name: "make-check", Phase: profile.PhaseTest, Unit: ".", Dir: ".", Command: "make", Args: []string{"check"}, Mode: plan.ModeCheck},
+				},
+			},
+		},
+	}
+
+	var noisy strings.Builder
+	for i := 1; i <= 50; i++ {
+		fmt.Fprintf(&noisy, "ok line %02d\n", i)
+	}
+	noisy.WriteString("FAILED //pkg:unit_test\n")
+	noisy.WriteString("exit status 1\n")
+
+	runner := funcExecutor{fn: func(_ context.Context, cfg executor.ToolConfig) (*executor.ExecutionResult, error) {
+		switch cfg.Command {
+		case "shfmt":
+			return &executor.ExecutionResult{Command: "shfmt", ExitCode: 0, Output: "scripts/a.sh\n", StartTime: now, EndTime: now}, nil
+		case "ruff":
+			return &executor.ExecutionResult{
+				Command: "ruff", ExitCode: 1,
+				Output:    `[{"code":"F401","message":"unused","filename":"a.py","severity":"warning","location":{"row":1,"column":1},"end_location":{"row":1,"column":5}}]`,
+				StartTime: now, EndTime: now,
+			}, nil
+		default:
+			return &executor.ExecutionResult{
+				Command: "make", ExitCode: 2,
+				Output:    noisy.String(),
+				StartTime: now, EndTime: now,
+			}, nil
+		}
+	}}
+
+	report := Run(context.Background(), p, Options{Executor: runner})
+	if report.Failed != 3 {
+		t.Fatalf("failed = %d, want 3", report.Failed)
+	}
+
+	shfmtStep := report.Stages[0].Steps[0]
+	if shfmtStep.ExitCode != 1 || len(shfmtStep.Diagnostics) != 1 || !shfmtStep.Diagnostics[0].Fixable {
+		t.Fatalf("unexpected shfmt step: %+v", shfmtStep)
+	}
+
+	ruffStep := report.Stages[1].Steps[0]
+	if len(ruffStep.Diagnostics) != 1 || ruffStep.Diagnostics[0].Code != "F401" || ruffStep.FailureExcerpt != "" {
+		t.Fatalf("unexpected ruff step: %+v", ruffStep)
+	}
+
+	makeStep := report.Stages[1].Steps[1]
+	if len(makeStep.Diagnostics) != 0 || !strings.Contains(makeStep.FailureExcerpt, "FAILED //pkg:unit_test") {
+		t.Fatalf("expected failure excerpt fallback, got: %+v", makeStep)
 	}
 }

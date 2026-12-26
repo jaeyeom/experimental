@@ -94,6 +94,8 @@ type scopeFlags struct {
 	fixMode    bool
 	failFast   bool
 	verbose    bool
+	maxIssues  int
+	showAll    bool
 	path       string
 }
 
@@ -147,6 +149,8 @@ func parseSubcommandArgs(name, desc string, args []string, stderr io.Writer, all
 		fs.BoolVar(&sf.failFast, "fail-fast", false, "Halt remaining stages when an earlier stage fails")
 		fs.BoolVar(&sf.verbose, "verbose", false, "Show full tool output")
 		fs.BoolVar(&sf.verbose, "v", false, "Show full tool output")
+		fs.IntVar(&sf.maxIssues, "max-issues", render.DefaultMaxIssues, "Maximum diagnostics to display (0 for default)")
+		fs.BoolVar(&sf.showAll, "all", false, "Display all diagnostics without grouping or truncation")
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -154,6 +158,11 @@ func parseSubcommandArgs(name, desc string, args []string, stderr io.Writer, all
 			return scopeFlags{}, flag.ErrHelp
 		}
 		return scopeFlags{}, fmt.Errorf("parse %s flags: %w", name, err)
+	}
+	if sf.maxIssues < 0 {
+		err := fmt.Errorf("--max-issues must be >= 0")
+		fmt.Fprintln(stderr, err)
+		return scopeFlags{}, err
 	}
 	if _, err := sf.gitScope(); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -216,7 +225,12 @@ func runExecute(ctx context.Context, mode plan.Mode, args []string, stdout, stde
 		FailFast: sf.failFast,
 		Verbose:  sf.verbose,
 	})
-	if err := render.WriteReport(stdout, report, sf.verbose, sf.jsonOut); err != nil {
+	if err := render.WriteReportWithOptions(stdout, report, render.ReportOptions{
+		Verbose:   sf.verbose,
+		JSON:      sf.jsonOut,
+		MaxIssues: sf.maxIssues,
+		ShowAll:   sf.showAll,
+	}); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
