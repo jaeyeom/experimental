@@ -55,7 +55,6 @@
     # macOS Seatbelt cannot be nested.
     fork_keeper_reviewer_cmd:
       - agy
-      - -p
       - --mode
       - accept-edits
       - --dangerously-skip-permissions
@@ -63,6 +62,7 @@
       - "{out}"
       - --settings
       - '{"enableTerminalSandbox":false}'
+      - -p
       - "/fork-keeper sync --out {out} -b {branch}"
     fork_keeper_forks:
       - name: emacs-herdr

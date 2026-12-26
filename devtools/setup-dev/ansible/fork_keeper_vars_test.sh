@@ -221,7 +221,12 @@ assert isinstance(cmd, list) and cmd[0] == "agy", f"unexpected reviewer_cmd: {cm
 assert "--add-dir" in cmd and "{out}" in cmd, f"missing --add-dir {{out}}: {cmd!r}"
 assert "--disable-slash-commands" not in cmd, f"slash commands disabled: {cmd!r}"
 assert '{"enableTerminalSandbox":false}' in cmd, f"missing sandbox setting: {cmd!r}"
-assert "/fork-keeper sync --out {out} -b {branch}" in cmd, f"missing /fork-keeper prompt: {cmd!r}"
+prompt = "/fork-keeper sync --out {out} -b {branch}"
+assert prompt in cmd, f"missing /fork-keeper prompt: {cmd!r}"
+p_idx = cmd.index("-p")
+assert p_idx + 1 < len(cmd) and cmd[p_idx + 1] == prompt, (
+    f"-p must immediately precede the prompt, got: {cmd!r}"
+)
 forks = cfg.get("forks")
 assert isinstance(forks, list) and len(forks) > 0, f"missing forks: {forks!r}"
 for fork in forks:
