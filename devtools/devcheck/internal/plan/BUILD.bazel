@@ -1,0 +1,36 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "git.go",
+        "plan.go",
+    ],
+    importpath = "github.com/jaeyeom/experimental/devtools/devcheck/internal/plan",
+    visibility = ["//devtools/devcheck:__subpackages__"],
+    deps = [
+        "//devtools/devcheck/internal/profile:go_default_library",
+        "//devtools/devcheck/internal/repo:go_default_library",
+        "//devtools/devcheck/internal/stack:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["plan_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//devtools/devcheck/internal/profile:go_default_library",
+        "//devtools/devcheck/internal/repo:go_default_library",
+        "//devtools/devcheck/internal/stack:go_default_library",
+    ],
+)
+
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//tools/lint:__pkg__"],
+)

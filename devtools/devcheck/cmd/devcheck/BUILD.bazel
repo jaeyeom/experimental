@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "doctor.go",
         "inspect.go",
         "main.go",
         "skill.go",
@@ -12,11 +13,11 @@ go_library(
     importpath = "github.com/jaeyeom/experimental/devtools/devcheck/cmd/devcheck",
     visibility = ["//visibility:private"],
     deps = [
-        "//devtools/devcheck/internal/config:go_default_library",
-        "//devtools/devcheck/internal/detector:go_default_library",
+        "//devtools/devcheck/internal/exec:go_default_library",
+        "//devtools/devcheck/internal/plan:go_default_library",
+        "//devtools/devcheck/internal/profile:go_default_library",
         "//devtools/devcheck/internal/render:go_default_library",
         "//devtools/devcheck/internal/repo:go_default_library",
-        "//devtools/devcheck/internal/runner:go_default_library",
         "//devtools/devcheck/internal/stack:go_default_library",
         "@com_github_chorong_sh_chorong//pkg/toolcli:go_default_library",
         "@com_github_jaeyeom_go_cmdexec//:go_default_library",
@@ -38,8 +39,10 @@ go_test(
     ],
     embed = [":go_default_library"],
     deps = [
-        "//devtools/devcheck/internal/config:go_default_library",
+        "//devtools/devcheck/internal/exec:go_default_library",
+        "//devtools/devcheck/internal/plan:go_default_library",
         "//devtools/devcheck/internal/profile:go_default_library",
+        "//devtools/devcheck/internal/render:go_default_library",
         "@com_github_chorong_sh_chorong//pkg/toolcli:go_default_library",
         "@com_github_jaeyeom_go_cmdexec//:go_default_library",
     ],

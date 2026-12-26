@@ -1,5 +1,4 @@
-// Command devcheck detects repository context, runs format/lint/test tools, and
-// reports results for humans and AI agents.
+// Command devcheck inspects repositories and executes staged plan, check, fix, and doctor workflows.
 package main
 
 import (
@@ -12,9 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jaeyeom/experimental/devtools/devcheck/internal/config"
-	"github.com/jaeyeom/experimental/devtools/devcheck/internal/detector"
-	"github.com/jaeyeom/experimental/devtools/devcheck/internal/runner"
+	devexec "github.com/jaeyeom/experimental/devtools/devcheck/internal/exec"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/plan"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/render"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/repo"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/stack"
 	executor "github.com/jaeyeom/go-cmdexec"
 )
 
@@ -34,166 +36,305 @@ func realMain() int {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, exec executor.Executor) int {
-	if code, ok := newDevcheckTool().Handle(ctx, args, stdout, stderr); ok {
+	if len(args) == 0 {
+		printUsage(stdout)
+		return 0
+	}
+	switch args[0] {
+	case "-h", "--help", "help":
+		printUsage(stdout)
+		return 0
+	case "--version":
+		code, _ := newDevcheckTool().Handle(ctx, []string{"version"}, stdout, stderr)
 		return code
-	}
-	if len(args) > 0 && args[0] == "inspect" {
+	case "version", "update", "skill":
+		code, _ := newDevcheckTool().Handle(ctx, args, stdout, stderr)
+		return code
+	case "inspect":
 		return runInspect(ctx, args[1:], stdout, stderr)
+	case "plan":
+		return runPlan(ctx, args[1:], stdout, stderr)
+	case "check":
+		return runExecute(ctx, plan.ModeCheck, args[1:], stdout, stderr, exec)
+	case "fix":
+		return runExecute(ctx, plan.ModeFix, args[1:], stdout, stderr, exec)
+	case "doctor":
+		return runDoctor(ctx, args[1:], stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "unknown subcommand %q\n\n", args[0])
+		printUsage(stderr)
+		return 2
 	}
-	opts, err := parseArgs(args, stderr)
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintf(w, "Usage: devcheck <command> [OPTIONS] [PATH]\n\n")
+	fmt.Fprintf(w, "Commands:\n")
+	fmt.Fprintf(w, "  inspect   Inspect a repository and emit a compact or JSON profile\n")
+	fmt.Fprintf(w, "  plan      Show the staged execution plan without running tools\n")
+	fmt.Fprintf(w, "  check     Run read-only format, lint, typecheck, and test stages\n")
+	fmt.Fprintf(w, "  fix       Run mutating formatters and lint autofixers\n")
+	fmt.Fprintf(w, "  doctor    Check repo-relevant tool availability\n")
+	fmt.Fprintf(w, "  version   Print version information\n")
+	fmt.Fprintf(w, "  update    Update devcheck\n")
+	fmt.Fprintf(w, "  skill     Manage embedded agent skill\n")
+}
+
+type scopeFlags struct {
+	only     phaseListFlag
+	langs    stringListFlag
+	units    stringListFlag
+	direct   bool
+	changed  bool
+	staged   bool
+	baseRef  string
+	jsonOut  bool
+	fixMode  bool
+	failFast bool
+	verbose  bool
+	path     string
+}
+
+func (s *scopeFlags) gitScope() (plan.GitScope, error) {
+	count := 0
+	scope := plan.GitScopeNone
+	if s.changed {
+		count++
+		scope = plan.GitScopeChanged
+	}
+	if s.staged {
+		count++
+		scope = plan.GitScopeStaged
+	}
+	if strings.TrimSpace(s.baseRef) != "" {
+		count++
+		scope = plan.GitScopeBase
+	}
+	if count > 1 {
+		return "", fmt.Errorf("--changed, --staged, and --base are mutually exclusive")
+	}
+	return scope, nil
+}
+
+func registerCommonScopeFlags(fs *flag.FlagSet, sf *scopeFlags) {
+	fs.Var(&sf.only, "only", "Run only specific phases (format,lint,typecheck,test); repeatable or comma-separated")
+	fs.Var(&sf.langs, "lang", "Filter by language (e.g. go,python,typescript,rust); repeatable or comma-separated")
+	fs.Var(&sf.units, "unit", "Filter by unit path; repeatable or comma-separated")
+	fs.BoolVar(&sf.direct, "direct", false, "Skip build-system wrappers and run language tools directly")
+	fs.BoolVar(&sf.changed, "changed", false, "Scope to working tree changes vs HEAD plus untracked files")
+	fs.BoolVar(&sf.staged, "staged", false, "Scope to staged index changes vs HEAD")
+	fs.StringVar(&sf.baseRef, "base", "", "Scope to merge-base diff vs ref")
+	fs.BoolVar(&sf.jsonOut, "json", false, "Emit JSON output")
+}
+
+func parseSubcommandArgs(name, desc string, args []string, stderr io.Writer, allowFix, allowExec bool) (scopeFlags, error) {
+	fs := flag.NewFlagSet("devcheck "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: devcheck %s [OPTIONS] [PATH]\n\n%s\n\nOptions:\n", name, desc)
+		fs.PrintDefaults()
+	}
+
+	var sf scopeFlags
+	registerCommonScopeFlags(fs, &sf)
+	if allowFix {
+		fs.BoolVar(&sf.fixMode, "fix", false, "Plan mutating fix mode instead of read-only check mode")
+	}
+	if allowExec {
+		fs.BoolVar(&sf.failFast, "fail-fast", false, "Halt remaining stages when an earlier stage fails")
+		fs.BoolVar(&sf.verbose, "verbose", false, "Show full tool output")
+		fs.BoolVar(&sf.verbose, "v", false, "Show full tool output")
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return scopeFlags{}, flag.ErrHelp
+		}
+		return scopeFlags{}, fmt.Errorf("parse %s flags: %w", name, err)
+	}
+	if _, err := sf.gitScope(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return scopeFlags{}, err
+	}
+	if fs.NArg() > 1 {
+		err := fmt.Errorf("unexpected extra arguments: %s", strings.Join(fs.Args()[1:], " "))
+		fmt.Fprintln(stderr, err)
+		return scopeFlags{}, err
+	}
+	if fs.NArg() == 1 {
+		sf.path = fs.Arg(0)
+	}
+	return sf, nil
+}
+
+func runPlan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	sf, err := parseSubcommandArgs("plan", "Show the staged execution plan without running tools.", args, stderr, true, false)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if opts.showVersion {
-		code, _ := newDevcheckTool().Handle(ctx, []string{"version"}, stdout, stderr)
-		return code
+	mode := plan.ModeCheck
+	if sf.fixMode {
+		mode = plan.ModeFix
 	}
-
-	dir, err := resolveDir(opts.path)
+	execPlan, err := buildExecutionPlan(ctx, mode, sf)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
-
-	project, err := detector.NewProjectDetector().Detect(dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "Error: failed to detect project configuration: %v\n", err)
-		return 1
-	}
-
-	report, err := runner.Run(ctx, project, opts.options, exec)
-	if err != nil {
+	if err := render.WritePlan(stdout, execPlan, sf.jsonOut); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-	if err := runner.Write(stdout, opts.options.OutputFormat, report); err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-	if report.Failed() {
 		return 1
 	}
 	return 0
 }
 
-type cliOptions struct {
-	options     runner.Options
-	path        string
-	showVersion bool
-}
-
-func parseArgs(args []string, stderr io.Writer) (cliOptions, error) {
-	fs := flag.NewFlagSet("devcheck", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: devcheck [OPTIONS] [PATH]\n\n")
-		fmt.Fprintf(stderr, "Detect the repository context and run format, lint, and test tools.\n\n")
-		fmt.Fprintf(stderr, "Options:\n")
-		fs.PrintDefaults()
+func runExecute(ctx context.Context, mode plan.Mode, args []string, stdout, stderr io.Writer, exec executor.Executor) int {
+	desc := "Run read-only format, lint, typecheck, and test stages."
+	if mode == plan.ModeFix {
+		desc = "Run mutating formatters and lint autofixers."
 	}
-
-	var opts cliOptions
-	var format string
-	var filters filterFlag
-	fs.BoolVar(&opts.options.DryRun, "dry-run", false, "Show what would be done without executing")
-	fs.BoolVar(&opts.options.DryRun, "n", false, "Show what would be done without executing")
-	fs.BoolVar(&opts.options.Verbose, "verbose", false, "Verbose output for debugging")
-	fs.BoolVar(&opts.options.Verbose, "v", false, "Verbose output for debugging")
-	fs.StringVar(&format, "format", string(runner.FormatPrompt), "Output format (prompt, summary, json)")
-	fs.Var(&filters, "filter", "Run only specific tool types (format, lint, test); repeatable or comma-separated")
-	fs.BoolVar(&opts.options.ChangedOnly, "changed-only", false, "Run only on changed files (requires git)")
-	fs.BoolVar(&opts.options.ForceFallback, "force-fallback", false, "Skip Bazel/Make and use language-specific tools")
-	fs.BoolVar(&opts.showVersion, "version", false, "Print version information and exit")
-
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return cliOptions{}, flag.ErrHelp
-		}
-		return cliOptions{}, fmt.Errorf("parse flags: %w", err)
-	}
-
-	outputFormat, err := parseOutputFormat(format)
+	sf, err := parseSubcommandArgs(string(mode), desc, args, stderr, false, true)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cliOptions{}, err
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
 	}
-	opts.options.OutputFormat = outputFormat
-	opts.options.Filters = []config.ToolType(filters)
-	if fs.NArg() > 1 {
-		err := fmt.Errorf("unexpected extra arguments: %s", strings.Join(fs.Args()[1:], " "))
-		fmt.Fprintln(stderr, err)
-		return cliOptions{}, err
+	execPlan, err := buildExecutionPlan(ctx, mode, sf)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
-	if fs.NArg() == 1 {
-		opts.path = fs.Arg(0)
+	report := devexec.Run(ctx, execPlan, devexec.Options{
+		Executor: exec,
+		FailFast: sf.failFast,
+		Verbose:  sf.verbose,
+	})
+	if err := render.WriteReport(stdout, report, sf.verbose, sf.jsonOut); err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
-	return opts, nil
+	if report.HasFailures() {
+		return 1
+	}
+	return 0
 }
 
-func parseOutputFormat(raw string) (runner.OutputFormat, error) {
-	switch runner.OutputFormat(raw) {
-	case runner.FormatPrompt, runner.FormatSummary, runner.FormatJSON:
-		return runner.OutputFormat(raw), nil
-	default:
-		return "", fmt.Errorf("invalid format %q (want prompt, summary, or json)", raw)
+func buildExecutionPlan(ctx context.Context, mode plan.Mode, sf scopeFlags) (*plan.ExecutionPlan, error) {
+	prof, specs, files, err := inspectRepository(ctx, sf.path)
+	if err != nil {
+		return nil, err
 	}
-}
-
-func resolveDir(path string) (string, error) {
-	if wd := os.Getenv("BUILD_WORKING_DIRECTORY"); wd != "" {
-		if path == "" {
-			path = wd
-		} else if !filepath.IsAbs(path) {
-			path = filepath.Join(wd, path)
+	gitScope, err := sf.gitScope()
+	if err != nil {
+		return nil, err
+	}
+	var changedFiles []string
+	if gitScope != plan.GitScopeNone {
+		if !prof.HasGit {
+			return nil, fmt.Errorf("--%s requires a git repository", gitScope)
+		}
+		changedFiles, err = plan.ResolveChangedFiles(ctx, prof.Root, gitScope, sf.baseRef, nil)
+		if err != nil {
+			return nil, fmt.Errorf("resolve changed files: %w", err)
 		}
 	}
-	if path == "" {
+	execPlan, err := plan.Build(prof, specs, plan.Options{
+		Mode:         mode,
+		Only:         []profile.Phase(sf.only),
+		Languages:    []string(sf.langs),
+		Units:        []string(sf.units),
+		Direct:       sf.direct,
+		GitScope:     gitScope,
+		ChangedFiles: changedFiles,
+		RepoFiles:    files,
+		Prober:       stack.OSProber{},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build execution plan: %w", err)
+	}
+	return execPlan, nil
+}
+
+func inspectRepository(ctx context.Context, targetPath string) (*profile.RepoProfile, []stack.ToolSpec, []string, error) {
+	dir, err := resolveDir(targetPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	idx, err := repo.Open(ctx, dir, repo.Options{})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("open repository: %w", err)
+	}
+	prof, specs, err := stack.DefaultRegistry().Inspect(idx, stack.OSProber{})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("inspect repository: %w", err)
+	}
+	return prof, specs, idx.Files(), nil
+}
+
+func resolveDir(target string) (string, error) {
+	if wd := os.Getenv("BUILD_WORKING_DIRECTORY"); wd != "" {
+		if target == "" {
+			target = wd
+		} else if !filepath.IsAbs(target) {
+			target = filepath.Join(wd, target)
+		}
+	}
+	if target == "" {
 		wd, err := os.Getwd()
 		if err != nil {
 			return "", fmt.Errorf("get current directory: %w", err)
 		}
-		path = wd
+		target = wd
 	}
-	abs, err := filepath.Abs(path)
+	abs, err := filepath.Abs(target)
 	if err != nil {
 		return "", fmt.Errorf("resolve path: %w", err)
 	}
 	return abs, nil
 }
 
-type filterFlag []config.ToolType
+type stringListFlag []string
 
-func (f *filterFlag) String() string {
-	parts := make([]string, len(*f))
-	for i, toolType := range *f {
-		parts[i] = string(toolType)
-	}
-	return strings.Join(parts, ",")
+func (f *stringListFlag) String() string {
+	return strings.Join(*f, ",")
 }
 
-func (f *filterFlag) Set(value string) error {
+func (f *stringListFlag) Set(value string) error {
 	for _, part := range strings.Split(value, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
 			continue
 		}
-		toolType, err := parseToolType(part)
-		if err != nil {
-			return err
-		}
-		*f = append(*f, toolType)
+		*f = append(*f, trimmed)
 	}
 	return nil
 }
 
-func parseToolType(raw string) (config.ToolType, error) {
-	switch config.ToolType(raw) {
-	case config.ToolTypeFormat, config.ToolTypeLint, config.ToolTypeTest:
-		return config.ToolType(raw), nil
-	default:
-		return "", fmt.Errorf("invalid filter %q (want format, lint, or test)", raw)
+type phaseListFlag []profile.Phase
+
+func (f *phaseListFlag) String() string {
+	parts := make([]string, len(*f))
+	for i, phase := range *f {
+		parts[i] = string(phase)
 	}
+	return strings.Join(parts, ",")
+}
+
+func (f *phaseListFlag) Set(value string) error {
+	for _, part := range strings.Split(value, ",") {
+		trimmed := strings.ToLower(strings.TrimSpace(part))
+		if trimmed == "" {
+			continue
+		}
+		phase := profile.Phase(trimmed)
+		if !phase.Valid() {
+			return fmt.Errorf("invalid phase %q (want format, lint, typecheck, or test)", trimmed)
+		}
+		*f = append(*f, phase)
+	}
+	return nil
 }

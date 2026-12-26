@@ -23,9 +23,11 @@ type GitRunner interface {
 	Run(ctx context.Context, dir string, args ...string) ([]byte, error)
 }
 
-type execGitRunner struct{}
+// ExecGitRunner executes git commands using os/exec.
+type ExecGitRunner struct{}
 
-func (execGitRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+// Run executes git with args in dir and returns stdout.
+func (ExecGitRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
@@ -75,7 +77,7 @@ func Open(ctx context.Context, root string, opts Options) (*Index, error) {
 
 	runner := opts.GitRunner
 	if runner == nil {
-		runner = execGitRunner{}
+		runner = ExecGitRunner{}
 	}
 
 	hasGit, err := detectGitRepository(absRoot)
