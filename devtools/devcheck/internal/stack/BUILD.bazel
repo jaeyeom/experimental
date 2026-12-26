@@ -1,0 +1,41 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "bazel.go",
+        "go.go",
+        "js.go",
+        "make.go",
+        "python.go",
+        "registry.go",
+    ],
+    importpath = "github.com/jaeyeom/experimental/devtools/devcheck/internal/stack",
+    visibility = ["//devtools/devcheck:__subpackages__"],
+    deps = [
+        "//devtools/devcheck/internal/profile:go_default_library",
+        "//devtools/devcheck/internal/repo:go_default_library",
+        "@com_github_bmatcuk_doublestar_v4//:go_default_library",
+        "@com_github_pelletier_go_toml_v2//:go_default_library",
+        "@in_gopkg_yaml_v3//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["stack_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//devtools/devcheck/internal/profile:go_default_library",
+        "//devtools/devcheck/internal/repo:go_default_library",
+    ],
+)
+
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//tools/lint:__pkg__"],
+)
