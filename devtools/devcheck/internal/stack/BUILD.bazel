@@ -4,11 +4,17 @@ go_library(
     name = "go_default_library",
     srcs = [
         "bazel.go",
+        "ci.go",
         "go.go",
+        "infra.go",
         "js.go",
         "make.go",
+        "proto.go",
         "python.go",
         "registry.go",
+        "rust.go",
+        "shell.go",
+        "tasks.go",
     ],
     importpath = "github.com/jaeyeom/experimental/devtools/devcheck/internal/stack",
     visibility = ["//devtools/devcheck:__subpackages__"],
@@ -23,7 +29,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["stack_test.go"],
+    srcs = [
+        "plugins_test.go",
+        "stack_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//devtools/devcheck/internal/profile:go_default_library",

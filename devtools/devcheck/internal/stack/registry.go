@@ -73,6 +73,8 @@ func (OSProber) LookPath(file string) (string, error) {
 type Detection struct {
 	BuildSystems []profile.BuildSystemInfo
 	Units        []profile.Unit
+	CI           []profile.CIJob
+	Infra        []string
 	ConfigFiles  map[string]string
 	Tools        []ToolSpec
 }
@@ -97,14 +99,20 @@ func NewRegistry(plugins ...Plugin) *Registry {
 	return r
 }
 
-// DefaultRegistry returns a Registry populated with the core language and build system plugins.
+// DefaultRegistry returns a Registry populated with the built-in language, build, task, CI, and infra plugins.
 func DefaultRegistry() *Registry {
 	return NewRegistry(
 		goPlugin{},
 		pythonPlugin{},
 		jsPlugin{},
+		rustPlugin{},
+		shellPlugin{},
+		protoPlugin{},
 		makePlugin{},
 		bazelPlugin{},
+		tasksPlugin{},
+		ciPlugin{},
+		infraPlugin{},
 	)
 }
 
@@ -144,6 +152,8 @@ func (r *Registry) Inspect(idx *repo.Index, prober ToolProber) (*profile.RepoPro
 		}
 		prof.BuildSystems = append(prof.BuildSystems, det.BuildSystems...)
 		mergeUnits(unitMap, det.Units)
+		prof.CI = append(prof.CI, det.CI...)
+		prof.Infra = append(prof.Infra, det.Infra...)
 		mergeConfigMap(prof.ConfigFiles, det.ConfigFiles)
 		tools = append(tools, det.Tools...)
 	}
@@ -382,4 +392,23 @@ func classifyTaskName(name string, rules []taskClassRule) profile.TaskKind {
 		}
 	}
 	return profile.TaskKindOther
+}
+
+func classifyCommonTask(name string) profile.TaskKind {
+	return classifyTaskName(name, []taskClassRule{
+		{kind: profile.TaskKindFormat, exact: []string{"format", "fmt"}, prefixes: []string{"format-", "fmt-", "format:"}},
+		{kind: profile.TaskKindLint, exact: []string{"lint"}, prefixes: []string{"lint-", "lint:"}},
+		{kind: profile.TaskKindTypecheck, exact: []string{"typecheck", "type-check", "types"}, prefixes: []string{"typecheck-", "type-check-"}},
+		{kind: profile.TaskKindTest, exact: []string{"test"}, prefixes: []string{"test-", "test:"}},
+		{kind: profile.TaskKindBuild, exact: []string{"build"}, prefixes: []string{"build-", "build:"}},
+		{kind: profile.TaskKindGenerate, exact: []string{"generate", "gen", "codegen"}, prefixes: []string{"generate-", "gen-"}},
+		{kind: profile.TaskKindCheck, exact: []string{"check", "verify", "ci"}, prefixes: []string{"check-"}},
+	})
+}
+
+func tomlString(v any) string {
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }

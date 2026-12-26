@@ -269,6 +269,7 @@ filegroup(
         "//devtools/devcheck/internal/config:go_srcs",
         "//devtools/devcheck/internal/detector:go_srcs",
         "//devtools/devcheck/internal/profile:go_srcs",
+        "//devtools/devcheck/internal/render:go_srcs",
         "//devtools/devcheck/internal/repo:go_srcs",
         "//devtools/devcheck/internal/runner:go_srcs",
         "//devtools/devcheck/internal/stack:go_srcs",

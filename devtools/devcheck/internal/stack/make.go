@@ -174,15 +174,7 @@ func resolveMakeIncludes(idx *repo.Index, curDir string, includes []string) []st
 }
 
 func classifyMakeTarget(name string) profile.TaskKind {
-	return classifyTaskName(name, []taskClassRule{
-		{kind: profile.TaskKindFormat, exact: []string{"format", "fmt"}, prefixes: []string{"format-", "fmt-"}},
-		{kind: profile.TaskKindLint, exact: []string{"lint"}, prefixes: []string{"lint-"}},
-		{kind: profile.TaskKindTypecheck, exact: []string{"typecheck", "type-check", "types"}, prefixes: []string{"typecheck-", "type-check-"}},
-		{kind: profile.TaskKindTest, exact: []string{"test"}, prefixes: []string{"test-"}},
-		{kind: profile.TaskKindBuild, exact: []string{"build"}, prefixes: []string{"build-"}},
-		{kind: profile.TaskKindGenerate, exact: []string{"generate", "gen", "codegen"}, prefixes: []string{"generate-", "gen-"}},
-		{kind: profile.TaskKindCheck, exact: []string{"check", "verify", "ci"}, prefixes: []string{"check-"}},
-	})
+	return classifyCommonTask(name)
 }
 
 func makeToolSpecs(dir string, targets []profile.Task) []ToolSpec {

@@ -37,6 +37,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, exec exec
 	if code, ok := newDevcheckTool().Handle(ctx, args, stdout, stderr); ok {
 		return code
 	}
+	if len(args) > 0 && args[0] == "inspect" {
+		return runInspect(ctx, args[1:], stdout, stderr)
+	}
 	opts, err := parseArgs(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -140,16 +143,19 @@ func parseOutputFormat(raw string) (runner.OutputFormat, error) {
 }
 
 func resolveDir(path string) (string, error) {
-	if path == "" {
-		if wd := os.Getenv("BUILD_WORKING_DIRECTORY"); wd != "" {
+	if wd := os.Getenv("BUILD_WORKING_DIRECTORY"); wd != "" {
+		if path == "" {
 			path = wd
-		} else {
-			wd, err := os.Getwd()
-			if err != nil {
-				return "", fmt.Errorf("get current directory: %w", err)
-			}
-			path = wd
+		} else if !filepath.IsAbs(path) {
+			path = filepath.Join(wd, path)
 		}
+	}
+	if path == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("get current directory: %w", err)
+		}
+		path = wd
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
