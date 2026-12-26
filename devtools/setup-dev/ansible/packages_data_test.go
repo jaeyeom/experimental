@@ -1105,6 +1105,34 @@ func TestHerdrOmitsTermux(t *testing.T) {
 	}
 }
 
+func TestOpencodeCLI(t *testing.T) {
+	tool := findPlatformSpecificTool(t, "opencode")
+	if _, ok := tool.platforms[PlatformTermux]; ok {
+		t.Error("opencode should omit Termux; @opencode/cli ships Linux/macOS native binaries only")
+	}
+	if _, ok := tool.platforms[PlatformAll]; ok {
+		t.Error("opencode should not use PlatformAll; that would install it on Termux")
+	}
+
+	darwin, ok := tool.platforms[PlatformDarwin].(BrewInstallMethod)
+	if !ok {
+		t.Fatalf("opencode darwin method = %T, want BrewInstallMethod", tool.platforms[PlatformDarwin])
+	}
+	wantBrew := BrewInstallMethod{Name: "opencode-v2", Tap: "anomalyco/tap"}
+	if !reflect.DeepEqual(darwin, wantBrew) {
+		t.Errorf("opencode darwin = %+v, want %+v", darwin, wantBrew)
+	}
+
+	debian, ok := tool.platforms[PlatformDebianLike].(NvmInstallMethod)
+	if !ok {
+		t.Fatalf("opencode debian method = %T, want NvmInstallMethod", tool.platforms[PlatformDebianLike])
+	}
+	wantNvm := NvmInstallMethod{Name: "@opencode/cli"}
+	if debian != wantNvm {
+		t.Errorf("opencode debian = %+v, want %+v", debian, wantNvm)
+	}
+}
+
 func TestEmacsDarwinApplicationsAlias(t *testing.T) {
 	tool := findPlatformSpecificTool(t, "emacs")
 	method, ok := tool.platforms[PlatformDarwin].(BrewInstallMethod)

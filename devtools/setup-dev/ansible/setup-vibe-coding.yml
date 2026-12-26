@@ -14,6 +14,8 @@
 - import_playbook: aside.yml
 - import_playbook: cplt.yml
   when: ansible_facts['env']['TERMUX_VERSION'] is not defined
+- import_playbook: opencode.yml
+  when: ansible_facts['env']['TERMUX_VERSION'] is not defined
 
 - name: Setup vibe coding environment
   hosts: all
@@ -30,4 +32,4 @@
 
     - name: Vibe coding environment setup completed
       debug:
-        msg: "All vibe coding tools have been installed: chorong tools, gh-repox, claudelytics, gemini, graphify, grok, herdr, aside, cplt"
+        msg: "All vibe coding tools have been installed: chorong tools, gh-repox, claudelytics, gemini, graphify, grok, herdr, aside, cplt, opencode"

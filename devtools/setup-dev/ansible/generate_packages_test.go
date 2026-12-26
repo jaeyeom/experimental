@@ -457,6 +457,45 @@ func TestSetupVibeCodingImportsSetupGrok(t *testing.T) {
 	if !got["aside"] {
 		t.Errorf("setup-vibe-coding.yml missing import aside.yml; got %v", imports)
 	}
+	if !got["opencode"] {
+		t.Errorf("setup-vibe-coding.yml missing import opencode.yml; got %v", imports)
+	}
+}
+
+func TestOpencodeSkippedOnTermuxAndImportedInVibeCoding(t *testing.T) {
+	dir := ansiblePlaybookDir(t)
+	read := func(name string) string {
+		t.Helper()
+		content, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(content)
+	}
+
+	opencode := read("opencode.yml")
+	for _, want := range []string{
+		"import_playbook: setup-nvm.yml\n  when: " + WhenDebianLike,
+		"name: anomalyco/tap",
+		"name: opencode-v2",
+		"npm install -g @opencode/cli",
+	} {
+		if !strings.Contains(opencode, want) {
+			t.Errorf("opencode.yml missing %q", want)
+		}
+	}
+	if strings.Contains(opencode, "Termux") {
+		t.Error("opencode.yml should omit Termux tasks")
+	}
+
+	vibe := read("setup-vibe-coding.yml")
+	wantVibe := "import_playbook: opencode.yml\n  when: ansible_facts['env']['TERMUX_VERSION'] is not defined"
+	if !strings.Contains(vibe, wantVibe) {
+		t.Errorf("setup-vibe-coding.yml missing %q", wantVibe)
+	}
+	if !strings.Contains(vibe, "opencode") {
+		t.Error("setup-vibe-coding.yml missing opencode in completion message")
+	}
 }
 
 func TestHerdrSkippedOnTermux(t *testing.T) {

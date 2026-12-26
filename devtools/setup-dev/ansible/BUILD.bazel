@@ -722,6 +722,7 @@ sh_test(
         "notmuch.yml",
         "npm.yml",
         "nvm.yml",
+        "opencode.yml",
         "org-lint.yml",
         "oserrorsgodernize.yml",
         "oxfmt.yml",
@@ -2603,6 +2604,25 @@ sh_test(
 )
 
 sh_test(
+    name = "opencode_syntax_test",
+    srcs = ["test_ansible_syntax.sh"],
+    args = ["opencode.yml"],
+    data = [
+        "curl.yml",
+        "gather-facts.yml",
+        "nvm.yml",
+        "opencode.yml",
+        "setup-nvm.yml",
+        "setup-shell-profile.yml",
+        "tasks/github-release-info.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
     name = "openssl_syntax_test",
     srcs = ["test_ansible_syntax.sh"],
     args = ["openssl.yml"],
@@ -2930,6 +2950,7 @@ sh_test(
         "man.yml",
         "npm.yml",
         "nvm.yml",
+        "opencode.yml",
         "openssl.yml",
         "org-lint.yml",
         "oxfmt.yml",
@@ -4951,6 +4972,7 @@ sh_test(
         "libssl-dev.yml",
         "npm.yml",
         "nvm.yml",
+        "opencode.yml",
         "org-lint.yml",
         "pkg-config.yml",
         "prsync.yml",
@@ -5626,6 +5648,7 @@ test_suite(
         ":notmuch_syntax_test",
         ":npm_syntax_test",
         ":nvm_syntax_test",
+        ":opencode_syntax_test",
         ":openssl_syntax_test",
         ":org-lint_syntax_test",
         ":oserrorsgodernize_syntax_test",

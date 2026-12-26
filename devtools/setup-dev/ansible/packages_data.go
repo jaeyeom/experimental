@@ -895,6 +895,17 @@ curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix 
 		Imports: []Import{{Playbook: "curl"}},
 	},
 	{
+		// opencode is the OpenCode AI coding agent CLI.
+		// @opencode/cli distributes platform-specific native binaries for
+		// Linux/macOS only (no Termux target), so Termux is omitted here.
+		command: "opencode",
+		platforms: map[PlatformName]InstallMethod{
+			PlatformDarwin:     BrewInstallMethod{Name: "opencode-v2", Tap: "anomalyco/tap"},
+			PlatformDebianLike: NvmInstallMethod{Name: "@opencode/cli"},
+		},
+		Imports: nil,
+	},
+	{
 		command: "org-lint",
 		platforms: map[PlatformName]InstallMethod{
 			PlatformAll: GoInstallMethod{
