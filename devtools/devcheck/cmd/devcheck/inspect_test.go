@@ -81,6 +81,7 @@ func TestInspectSubcommandExitCodes(t *testing.T) {
 		{name: "invalid depth", args: []string{"inspect", "--depth", "huge"}, want: 2},
 		{name: "extra args", args: []string{"inspect", "a", "b"}, want: 2},
 		{name: "missing path", args: []string{"inspect", filepath.Join(t.TempDir(), "missing")}, want: 1},
+		{name: "missing config flag", args: []string{"inspect", "--config", filepath.Join(t.TempDir(), "nope.yaml")}, want: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,6 +91,46 @@ func TestInspectSubcommandExitCodes(t *testing.T) {
 				t.Fatalf("args %v: exit = %d, want %d (stderr=%q)", tt.args, got, tt.want, stderr.String())
 			}
 		})
+	}
+}
+
+func TestInspectSubcommandWithDevcheckConfig(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "go.mod", "module example.com/cfg\n\ngo 1.26.0\n")
+	writeTestFile(t, dir, "main.go", "package main\nfunc main() {}\n")
+	writeTestFile(t, dir, "testdata/bad.py", "print(1)\n")
+	writeTestFile(t, dir, "Makefile", "test:\n\tgo test ./...\ninternal-prep:\n\techo prep\n")
+	writeTestFile(t, dir, ".devcheck.yaml", `version: 1
+ignore:
+  - "testdata/**"
+inspect:
+  hide_tasks:
+    - "internal-*"
+  notes:
+    - "Run make generate after editing data"
+`)
+
+	mock := executor.NewMockExecutor()
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"inspect", dir}, &stdout, &stderr, mock)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("inspect exit=%d stderr=%q", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"guides: .devcheck.yaml",
+		"configs: devcheck=.devcheck.yaml",
+		"notes:",
+		"Run make generate after editing data",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("inspect output missing %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"python", "internal-prep"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("inspect output unexpectedly contained %q:\n%s", bad, out)
+		}
 	}
 }
 

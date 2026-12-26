@@ -90,11 +90,28 @@ func WriteDoctor(w io.Writer, doc *DoctorReport, asJSON bool) error {
 			}
 		}
 	}
+	writeDoctorFailedChecks(&buf, doc.Checks)
 	writeDoctorStatusFooter(&buf, doc)
 	if _, err := w.Write(buf.Bytes()); err != nil {
 		return fmt.Errorf("write doctor report: %w", err)
 	}
 	return nil
+}
+
+func writeDoctorFailedChecks(buf *bytes.Buffer, checks []DoctorCheck) {
+	var failed []DoctorCheck
+	for _, c := range checks {
+		if c.Status != DoctorStatusOK && c.Name != "repo-tools" {
+			failed = append(failed, c)
+		}
+	}
+	if len(failed) == 0 {
+		return
+	}
+	buf.WriteString("checks:\n")
+	for _, c := range failed {
+		fmt.Fprintf(buf, "  FAIL  %s: %s\n", c.Name, c.Detail)
+	}
 }
 
 func formatMissingDetail(ts profile.ToolStatus) string {

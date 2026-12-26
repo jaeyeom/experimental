@@ -11,6 +11,7 @@ import (
 
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/repo"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/usercfg"
 )
 
 const (
@@ -126,6 +127,11 @@ func (r *Registry) Register(p Plugin) {
 
 // Inspect runs all registered plugins against idx, checks ToolHealth via prober, and returns a normalized RepoProfile and candidate ToolSpecs.
 func (r *Registry) Inspect(idx *repo.Index, prober ToolProber) (*profile.RepoProfile, []ToolSpec, error) {
+	return r.InspectWithConfig(idx, prober, nil)
+}
+
+// InspectWithConfig runs all registered plugins against idx, applies optional usercfg overrides, checks ToolHealth via prober, and returns a normalized RepoProfile and candidate ToolSpecs.
+func (r *Registry) InspectWithConfig(idx *repo.Index, prober ToolProber, cfg *usercfg.Config) (*profile.RepoProfile, []ToolSpec, error) {
 	if idx == nil {
 		return nil, nil, fmt.Errorf("repository index cannot be nil")
 	}
@@ -158,18 +164,38 @@ func (r *Registry) Inspect(idx *repo.Index, prober ToolProber) (*profile.RepoPro
 		tools = append(tools, det.Tools...)
 	}
 
+	healthTools := applyUserConfig(idx, prof, unitMap, tools, cfg)
+	// Return candidate specs without synthetic config-only tool health entries.
+	specs := filterOutConfigHealthOnly(healthTools)
+
 	for _, u := range unitMap {
 		prof.Units = append(prof.Units, *u)
+	}
+	if cfg != nil && len(cfg.Inspect.HideTasks) > 0 {
+		for i := range prof.Units {
+			prof.Units[i].Tasks = filterHiddenTasks(prof.Units[i].Tasks, cfg)
+		}
 	}
 	if len(prof.ConfigFiles) == 0 {
 		prof.ConfigFiles = nil
 	}
-	prof.ToolHealth = collectToolHealth(tools, prober)
+	prof.ToolHealth = collectToolHealth(healthTools, prober)
 	prof.Normalize()
 	if err := prof.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("invalid repo profile: %w", err)
 	}
-	return prof, tools, nil
+	return prof, specs, nil
+}
+
+func filterOutConfigHealthOnly(tools []ToolSpec) []ToolSpec {
+	out := make([]ToolSpec, 0, len(tools))
+	for _, spec := range tools {
+		if len(spec.RequiredBy) == 1 && spec.RequiredBy[0] == ".devcheck.yaml" {
+			continue
+		}
+		out = append(out, spec)
+	}
+	return out
 }
 
 func mergeUnits(dst map[string]*profile.Unit, incoming []profile.Unit) {

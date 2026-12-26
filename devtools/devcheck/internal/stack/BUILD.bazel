@@ -9,6 +9,7 @@ go_library(
         "infra.go",
         "js.go",
         "make.go",
+        "overrides.go",
         "proto.go",
         "python.go",
         "registry.go",
@@ -21,6 +22,7 @@ go_library(
     deps = [
         "//devtools/devcheck/internal/profile:go_default_library",
         "//devtools/devcheck/internal/repo:go_default_library",
+        "//devtools/devcheck/internal/usercfg:go_default_library",
         "@com_github_bmatcuk_doublestar_v4//:go_default_library",
         "@com_github_pelletier_go_toml_v2//:go_default_library",
         "@in_gopkg_yaml_v3//:go_default_library",
@@ -37,6 +39,7 @@ go_test(
     deps = [
         "//devtools/devcheck/internal/profile:go_default_library",
         "//devtools/devcheck/internal/repo:go_default_library",
+        "//devtools/devcheck/internal/usercfg:go_default_library",
     ],
 )
 

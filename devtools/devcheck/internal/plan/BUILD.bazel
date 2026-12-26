@@ -12,6 +12,7 @@ go_library(
         "//devtools/devcheck/internal/profile:go_default_library",
         "//devtools/devcheck/internal/repo:go_default_library",
         "//devtools/devcheck/internal/stack:go_default_library",
+        "//devtools/devcheck/internal/usercfg:go_default_library",
     ],
 )
 
@@ -23,6 +24,7 @@ go_test(
         "//devtools/devcheck/internal/profile:go_default_library",
         "//devtools/devcheck/internal/repo:go_default_library",
         "//devtools/devcheck/internal/stack:go_default_library",
+        "//devtools/devcheck/internal/usercfg:go_default_library",
     ],
 )
 

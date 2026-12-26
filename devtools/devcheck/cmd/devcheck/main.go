@@ -17,6 +17,7 @@ import (
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/render"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/repo"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/stack"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/usercfg"
 	executor "github.com/jaeyeom/go-cmdexec"
 )
 
@@ -81,18 +82,19 @@ func printUsage(w io.Writer) {
 }
 
 type scopeFlags struct {
-	only     phaseListFlag
-	langs    stringListFlag
-	units    stringListFlag
-	direct   bool
-	changed  bool
-	staged   bool
-	baseRef  string
-	jsonOut  bool
-	fixMode  bool
-	failFast bool
-	verbose  bool
-	path     string
+	only       phaseListFlag
+	langs      stringListFlag
+	units      stringListFlag
+	configPath string
+	direct     bool
+	changed    bool
+	staged     bool
+	baseRef    string
+	jsonOut    bool
+	fixMode    bool
+	failFast   bool
+	verbose    bool
+	path       string
 }
 
 func (s *scopeFlags) gitScope() (plan.GitScope, error) {
@@ -124,6 +126,7 @@ func registerCommonScopeFlags(fs *flag.FlagSet, sf *scopeFlags) {
 	fs.BoolVar(&sf.changed, "changed", false, "Scope to working tree changes vs HEAD plus untracked files")
 	fs.BoolVar(&sf.staged, "staged", false, "Scope to staged index changes vs HEAD")
 	fs.StringVar(&sf.baseRef, "base", "", "Scope to merge-base diff vs ref")
+	fs.StringVar(&sf.configPath, "config", "", "Path to .devcheck.yaml configuration file")
 	fs.BoolVar(&sf.jsonOut, "json", false, "Emit JSON output")
 }
 
@@ -224,7 +227,7 @@ func runExecute(ctx context.Context, mode plan.Mode, args []string, stdout, stde
 }
 
 func buildExecutionPlan(ctx context.Context, mode plan.Mode, sf scopeFlags) (*plan.ExecutionPlan, error) {
-	prof, specs, files, err := inspectRepository(ctx, sf.path)
+	prof, specs, files, cfg, err := inspectRepository(ctx, sf.path, sf.configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +255,7 @@ func buildExecutionPlan(ctx context.Context, mode plan.Mode, sf scopeFlags) (*pl
 		ChangedFiles: changedFiles,
 		RepoFiles:    files,
 		Prober:       stack.OSProber{},
+		Config:       cfg,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build execution plan: %w", err)
@@ -259,20 +263,39 @@ func buildExecutionPlan(ctx context.Context, mode plan.Mode, sf scopeFlags) (*pl
 	return execPlan, nil
 }
 
-func inspectRepository(ctx context.Context, targetPath string) (*profile.RepoProfile, []stack.ToolSpec, []string, error) {
+func inspectRepository(ctx context.Context, targetPath, configPath string) (*profile.RepoProfile, []stack.ToolSpec, []string, *usercfg.Config, error) {
 	dir, err := resolveDir(targetPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	idx, err := repo.Open(ctx, dir, repo.Options{})
+	resolvedCfg, err := resolveOptionalConfigPath(configPath)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("open repository: %w", err)
+		return nil, nil, nil, nil, err
 	}
-	prof, specs, err := stack.DefaultRegistry().Inspect(idx, stack.OSProber{})
+	cfg, err := usercfg.Load(dir, resolvedCfg)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("inspect repository: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("load config: %w", err)
 	}
-	return prof, specs, idx.Files(), nil
+	var ignorePatterns []string
+	if cfg != nil {
+		ignorePatterns = cfg.Ignore
+	}
+	idx, err := repo.Open(ctx, dir, repo.Options{IgnorePatterns: ignorePatterns})
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("open repository: %w", err)
+	}
+	prof, specs, err := stack.DefaultRegistry().InspectWithConfig(idx, stack.OSProber{}, cfg)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("inspect repository: %w", err)
+	}
+	return prof, specs, idx.Files(), cfg, nil
+}
+
+func resolveOptionalConfigPath(configPath string) (string, error) {
+	if strings.TrimSpace(configPath) == "" {
+		return "", nil
+	}
+	return resolveDir(configPath)
 }
 
 func resolveDir(target string) (string, error) {

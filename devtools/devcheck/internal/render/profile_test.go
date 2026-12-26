@@ -95,6 +95,7 @@ func sampleProfile() *profile.RepoProfile {
 			{Name: "go", Available: true, Path: "/usr/bin/go"},
 			{Name: "golangci-lint", Available: false, RequiredBy: []string{"go", ".golangci.yml"}},
 		},
+		Notes: []string{"Run make generate-ansible after editing packages_data.go"},
 	}
 }
 
@@ -123,6 +124,8 @@ func TestWriteProfileCompactSummaryAndFull(t *testing.T) {
 		"CI / Verify: make check; bazel test //...; go vet ./...; ruff check; +1 more",
 		"layout:",
 		"web (typescript)",
+		"notes:",
+		"Run make generate-ansible after editing packages_data.go",
 		"missing_tools:",
 		"golangci-lint (.golangci.yml, go)",
 	} {

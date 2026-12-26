@@ -228,9 +228,15 @@ func TestNormalizeDeterministicOrdering(t *testing.T) {
 			{Name: "ruff", RequiredBy: []string{"python", "ruff.toml", "python"}, NeededBy: []string{"lint", "format", "lint"}},
 			{Name: "go", Available: true},
 		},
+		Notes: []string{"  Run make generate  ", "Second note", "Run make generate", ""},
 	}
 
 	prof.Normalize()
+
+	wantNotes := []string{"Run make generate", "Second note"}
+	if !reflect.DeepEqual(prof.Notes, wantNotes) {
+		t.Fatalf("Notes = %v, want %v", prof.Notes, wantNotes)
+	}
 
 	wantGuides := []string{"AGENTS.md", "CLAUDE.md", "docs/AGENTS.md"}
 	if !reflect.DeepEqual(prof.Guides, wantGuides) {

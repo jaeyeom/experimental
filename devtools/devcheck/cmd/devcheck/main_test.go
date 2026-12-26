@@ -200,6 +200,94 @@ func TestDoctorRepoAwareHealthyAndMissing(t *testing.T) {
 	}
 }
 
+func TestConfigFlagAcrossPlanCheckFixAndDoctor(t *testing.T) {
+	withBinsOnPath(t, "go", "gofmt")
+	dir := t.TempDir()
+	writeTestFile(t, dir, "go.mod", "module example.com/cfgcli\n")
+	writeTestFile(t, dir, "main.go", "package main\nfunc main() {}\n")
+	writeTestFile(t, dir, ".golangci.yml", "version: \"2\"\n")
+
+	cfgFile := filepath.Join(t.TempDir(), "custom.yaml")
+	writeTestFile(t, filepath.Dir(cfgFile), filepath.Base(cfgFile), `version: 1
+disable_tools:
+  - golangci-lint
+phases:
+  lint:
+    check: ["go", "vet", "./..."]
+    fix: ["gofmt", "-w", "."]
+`)
+
+	mock := executor.NewMockExecutor()
+	var stdout, stderr bytes.Buffer
+
+	// plan --config uses custom lint command.
+	code := run(context.Background(), []string{"plan", "--config", cfgFile, dir}, &stdout, &stderr, mock)
+	if code != 0 || !strings.Contains(stdout.String(), "go vet ./...") {
+		t.Fatalf("plan --config exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// check --config executes configured command.
+	now := time.Now()
+	execMock := executor.NewMockExecutor()
+	execMock.ExpectCommand("go").WillReturn(&executor.ExecutionResult{
+		Command: "go", ExitCode: 0, StartTime: now, EndTime: now,
+	}, nil).Once().Build()
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"check", "--only", "lint", "--config", cfgFile, dir}, &stdout, &stderr, execMock)
+	if code != 0 {
+		t.Fatalf("check --config exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// fix --config executes configured fix command.
+	fixMock := executor.NewMockExecutor()
+	fixMock.ExpectCommand("gofmt").WillReturn(&executor.ExecutionResult{
+		Command: "gofmt", ExitCode: 0, StartTime: now, EndTime: now,
+	}, nil).Once().Build()
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"fix", "--only", "lint", "--config", cfgFile, dir}, &stdout, &stderr, fixMock)
+	if code != 0 {
+		t.Fatalf("fix --config exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// doctor --config passes even though golangci-lint is missing on PATH because disable_tools suppresses it.
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"doctor", "--config", cfgFile, dir}, &stdout, &stderr, mock)
+	if code != 0 {
+		t.Fatalf("doctor --config healthy exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "configs: ") || !strings.Contains(stdout.String(), "devcheck=") {
+		t.Fatalf("doctor --config missing devcheck config entry:\n%s", stdout.String())
+	}
+
+	// Invalid .devcheck.yaml is caught cleanly by doctor with exit 1.
+	writeTestFile(t, dir, ".devcheck.yaml", "version: 99\nunknown_field: true\n")
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"doctor", "--json", dir}, &stdout, &stderr, mock)
+	if code != 1 {
+		t.Fatalf("doctor invalid config exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	var doc render.DoctorReport
+	if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+		t.Fatalf("decode doctor json: %v\n%s", err, stdout.String())
+	}
+	if doc.Status != render.DoctorStatusFail {
+		t.Fatalf("expected fail status, got %q", doc.Status)
+	}
+	foundCfgFail := false
+	for _, c := range doc.Checks {
+		if c.Name == "config" && c.Status == render.DoctorStatusFail {
+			foundCfgFail = true
+		}
+	}
+	if !foundCfgFail {
+		t.Fatalf("expected failing config check in %+v", doc.Checks)
+	}
+}
+
 func withBinsOnPath(t *testing.T, names ...string) {
 	t.Helper()
 	binDir := t.TempDir()

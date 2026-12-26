@@ -11,6 +11,7 @@ import (
 
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/stack"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/usercfg"
 )
 
 type fakeProber map[string]bool
@@ -409,4 +410,156 @@ func collectCommands(p *ExecutionPlan) []string {
 		}
 	}
 	return out
+}
+
+func TestBuildUserConfigPhaseOverridesAndDisableTools(t *testing.T) {
+	prof, specs := polyglotProfileAndSpecs()
+	prof.BuildSystems = []profile.BuildSystemInfo{
+		{
+			Name: "make",
+			Root: ".",
+			Targets: []profile.Task{
+				{Name: "check", Kind: profile.TaskKindCheck, Command: "make", Args: []string{"check"}},
+				{Name: "lint", Kind: profile.TaskKindLint, Command: "make", Args: []string{"lint"}},
+			},
+		},
+	}
+	prober := fakeProber{
+		"make": true, "gofumpt": true, "gofmt": true, "golangci-lint": true, "go": true,
+		"ruff": true, "mypy": true, "pytest": true,
+		"biome": true, "tsc": true, "pnpm": true,
+		"cargo": true, "shfmt": true, "buf": true,
+	}
+
+	cfg, err := usercfg.Parse([]byte(`
+version: 1
+disable_tools:
+  - golangci-lint
+  - shfmt
+phases:
+  format:
+    check: ["custom-fmt", "--check"]
+    fix: ["custom-fmt", "--write"]
+  lint:
+    check: ["make", "lint-all"]
+    fix: ["make", "fix-all"]
+`), ".devcheck.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Configured repo-level phases override make check and auto-detected defaults.
+	checkPlan, err := Build(prof, specs, Options{Mode: ModeCheck, Prober: prober, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCmds := collectCommands(checkPlan)
+	for _, want := range []string{"custom-fmt --check", "make lint-all"} {
+		if !slices.Contains(checkCmds, want) {
+			t.Errorf("check plan missing %q; got %v", want, checkCmds)
+		}
+	}
+	if slices.Contains(checkCmds, "make check") {
+		t.Errorf("check plan should not collapse into make check when phases are overridden: %v", checkCmds)
+	}
+
+	// Fix mode uses configured fix commands.
+	fixPlan, err := Build(prof, specs, Options{Mode: ModeFix, Prober: prober, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixCmds := collectCommands(fixPlan)
+	for _, want := range []string{"custom-fmt --write", "make fix-all"} {
+		if !slices.Contains(fixCmds, want) {
+			t.Errorf("fix plan missing %q; got %v", want, fixCmds)
+		}
+	}
+
+	// --direct bypasses configured phase overrides and respects disable_tools.
+	directPlan, err := Build(prof, specs, Options{Mode: ModeCheck, Direct: true, Prober: prober, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directCmds := collectCommands(directPlan)
+	if slices.Contains(directCmds, "custom-fmt --check") || slices.Contains(directCmds, "make lint-all") {
+		t.Errorf("--direct should skip configured phase overrides; got %v", directCmds)
+	}
+	if slices.Contains(directCmds, "golangci-lint run --output.json.path=stdout") {
+		t.Errorf("disabled golangci-lint should not run; got %v", directCmds)
+	}
+	if !slices.Contains(directCmds, "go vet ./...") {
+		t.Errorf("expected fallback to go vet ./... after disabling golangci-lint; got %v", directCmds)
+	}
+	if slices.Contains(directCmds, "shfmt -d") {
+		t.Errorf("disabled shfmt should not run; got %v", directCmds)
+	}
+}
+
+func TestBuildUserConfigUnitOverridesAndDisabledUnits(t *testing.T) {
+	prof := &profile.RepoProfile{
+		Root:   "/repo",
+		Name:   "mono",
+		HasGit: true,
+		BuildSystems: []profile.BuildSystemInfo{
+			{
+				Name:    "make",
+				Root:    ".",
+				Targets: []profile.Task{{Name: "test", Kind: profile.TaskKindTest, Command: "make", Args: []string{"test"}}},
+			},
+		},
+		Units: []profile.Unit{
+			{Path: ".", Languages: []profile.LanguageStat{{Name: "go"}}},
+			{Path: "web", Languages: []profile.LanguageStat{{Name: "typescript"}}},
+			{Path: "legacy", Languages: []profile.LanguageStat{{Name: "python"}}},
+		},
+	}
+	specs := []stack.ToolSpec{
+		{Name: "go-test", Phase: profile.PhaseTest, Language: "go", Command: "go", CheckArgs: []string{"test", "./..."}, Dir: "."},
+		{Name: "tsc", Phase: profile.PhaseTypecheck, Language: "typescript", Command: "tsc", CheckArgs: []string{"--noEmit"}, Dir: "web"},
+		{Name: "pnpm-test", Phase: profile.PhaseTest, Language: "typescript", Command: "pnpm", CheckArgs: []string{"test"}, Dir: "web"},
+		{Name: "pytest", Phase: profile.PhaseTest, Language: "python", Command: "pytest", Dir: "legacy"},
+	}
+	prober := fakeProber{"make": true, "go": true, "tsc": true, "pnpm": true, "pytest": true}
+
+	cfg, err := usercfg.Parse([]byte(`
+version: 1
+units:
+  - path: web
+    languages: [typescript]
+    phases:
+      typecheck:
+        check: ["pnpm", "--filter", "web", "typecheck"]
+      test:
+        check: ["vitest", "run"]
+  - path: legacy
+    disable: true
+`), ".devcheck.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := Build(prof, specs, Options{Mode: ModeCheck, Prober: prober, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmds := collectCommands(p)
+	for _, want := range []string{"go test ./...", "pnpm --filter web typecheck", "vitest run"} {
+		if !slices.Contains(cmds, want) {
+			t.Errorf("plan missing %q; got %v", want, cmds)
+		}
+	}
+	for _, bad := range []string{"tsc --noEmit", "pnpm test", "pytest", "make test"} {
+		if slices.Contains(cmds, bad) {
+			t.Errorf("plan unexpectedly included %q; got %v", bad, cmds)
+		}
+	}
+
+	// Unit filter selects only web's configured phases.
+	webOnly, err := Build(prof, specs, Options{Mode: ModeCheck, Units: []string{"web"}, Prober: prober, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := collectCommands(webOnly); !reflect.DeepEqual(got, []string{"pnpm --filter web typecheck", "vitest run"}) {
+		t.Errorf("webOnly = %v", got)
+	}
 }

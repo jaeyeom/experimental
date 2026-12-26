@@ -43,6 +43,8 @@ func (ExecGitRunner) Run(ctx context.Context, dir string, args ...string) ([]byt
 type Options struct {
 	// GitRunner overrides git subprocess execution for tests.
 	GitRunner GitRunner
+	// IgnorePatterns specifies doublestar glob patterns excluded from the file index.
+	IgnorePatterns []string
 }
 
 // Index holds the discovered files and metadata for a repository root.
@@ -85,7 +87,7 @@ func Open(ctx context.Context, root string, opts Options) (*Index, error) {
 		return nil, err
 	}
 
-	files, usedGit, defaultBranch, err := discoverFiles(ctx, absRoot, hasGit, runner)
+	files, usedGit, defaultBranch, err := discoverFiles(ctx, absRoot, hasGit, runner, parseUserIgnoreRules(opts.IgnorePatterns))
 	if err != nil {
 		return nil, err
 	}
@@ -93,14 +95,14 @@ func Open(ctx context.Context, root string, opts Options) (*Index, error) {
 	return buildIndex(absRoot, hasGit, usedGit, defaultBranch, files), nil
 }
 
-func discoverFiles(ctx context.Context, absRoot string, hasGit bool, runner GitRunner) ([]string, bool, string, error) {
+func discoverFiles(ctx context.Context, absRoot string, hasGit bool, runner GitRunner, extraIgnore []userIgnoreRule) ([]string, bool, string, error) {
 	if hasGit {
 		if files, err := listGitFiles(ctx, absRoot, runner); err == nil {
 			branch := detectDefaultBranch(ctx, absRoot, runner)
-			return files, true, branch, nil
+			return filterIgnoredFiles(files, extraIgnore), true, branch, nil
 		}
 	}
-	files, err := walkRepoFiles(absRoot)
+	files, err := walkRepoFiles(absRoot, extraIgnore)
 	if err != nil {
 		return nil, false, "", err
 	}
@@ -205,6 +207,8 @@ func guideFileNames() map[string]struct{} {
 		"docsync.yml":          {},
 		"generated_files.yaml": {},
 		".editorconfig":        {},
+		".devcheck.yaml":       {},
+		".devcheck.yml":        {},
 	}
 }
 

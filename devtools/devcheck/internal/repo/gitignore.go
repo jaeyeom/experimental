@@ -134,7 +134,78 @@ func matchRule(rule ignoreRule, relPath string) bool {
 	return err == nil && matched
 }
 
-func walkRepoFiles(root string) ([]string, error) {
+type userIgnoreRule struct {
+	pattern string
+	anchor  bool
+}
+
+func parseUserIgnoreRules(patterns []string) []userIgnoreRule {
+	if len(patterns) == 0 {
+		return nil
+	}
+	rules := make([]userIgnoreRule, 0, len(patterns))
+	for _, raw := range patterns {
+		pat := strings.TrimSpace(filepath.ToSlash(raw))
+		if pat == "" {
+			continue
+		}
+		pat = strings.TrimPrefix(pat, "./")
+		pat = strings.TrimRight(pat, "/")
+		anchor := false
+		if strings.HasPrefix(pat, "/") {
+			anchor = true
+			pat = strings.TrimLeft(pat, "/")
+		} else if strings.Contains(pat, "/") {
+			anchor = true
+		}
+		if pat == "" {
+			continue
+		}
+		rules = append(rules, userIgnoreRule{pattern: pat, anchor: anchor})
+	}
+	return rules
+}
+
+func filterIgnoredFiles(files []string, rules []userIgnoreRule) []string {
+	if len(rules) == 0 || len(files) == 0 {
+		return files
+	}
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if matchesUserIgnore(rules, cleanSlash(f)) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func matchesUserIgnore(rules []userIgnoreRule, relPath string) bool {
+	if len(rules) == 0 {
+		return false
+	}
+	for _, rule := range rules {
+		if matchUserIgnoreWithAncestors(rule, relPath) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchUserIgnoreWithAncestors(rule userIgnoreRule, relPath string) bool {
+	r := ignoreRule{pattern: rule.pattern, anchor: rule.anchor}
+	if matchRule(r, relPath) {
+		return true
+	}
+	for dir := path.Dir(relPath); dir != "." && dir != ""; dir = path.Dir(dir) {
+		if matchRule(r, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func walkRepoFiles(root string, extraIgnore []userIgnoreRule) ([]string, error) {
 	matcher := loadIgnoreMatcher(root)
 	var files []string
 	err := filepath.WalkDir(root, func(absPath string, d fs.DirEntry, err error) error {
@@ -152,7 +223,7 @@ func walkRepoFiles(root string) ([]string, error) {
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if matcher.isIgnored(relSlash, d.IsDir()) {
+		if matcher.isIgnored(relSlash, d.IsDir()) || matchesUserIgnore(extraIgnore, relSlash) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

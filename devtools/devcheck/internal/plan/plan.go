@@ -10,6 +10,7 @@ import (
 
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/stack"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/usercfg"
 )
 
 const dotRoot = "."
@@ -103,6 +104,7 @@ type Options struct {
 	ChangedFiles []string
 	RepoFiles    []string
 	Prober       stack.ToolProber
+	Config       *usercfg.Config
 }
 
 type unitLangKey struct {
@@ -224,9 +226,11 @@ func newPlanner(prof *profile.RepoProfile, specs []stack.ToolSpec, opts Options)
 		fileSet[cleanRel(f)] = struct{}{}
 	}
 
+	filteredSpecs := filterSpecsByConfig(specs, opts.Config)
+
 	return &planner{
 		prof:       prof,
-		specs:      specs,
+		specs:      filteredSpecs,
 		opts:       opts,
 		prober:     prober,
 		phases:     phases,
@@ -236,6 +240,23 @@ func newPlanner(prof *profile.RepoProfile, specs []stack.ToolSpec, opts Options)
 		gitScoped:  opts.GitScope != GitScopeNone,
 		hasFilters: len(opts.Only) > 0 || len(langs) > 0 || len(units) > 0,
 	}
+}
+
+func filterSpecsByConfig(specs []stack.ToolSpec, cfg *usercfg.Config) []stack.ToolSpec {
+	if cfg == nil {
+		return specs
+	}
+	out := make([]stack.ToolSpec, 0, len(specs))
+	for _, spec := range specs {
+		if cfg.IsToolDisabled(spec.Name, spec.Command) {
+			continue
+		}
+		if cfg.IsUnitDisabled(cleanRel(spec.Dir)) {
+			continue
+		}
+		out = append(out, spec)
+	}
+	return out
 }
 
 func (p *planner) available(cmd string) bool {
@@ -250,11 +271,21 @@ func (p *planner) canUseWrappers() bool {
 	return !p.opts.Direct && len(p.langs) == 0 && len(p.units) == 0
 }
 
+func (p *planner) isToolDisabled(names ...string) bool {
+	return p.opts.Config != nil && p.opts.Config.IsToolDisabled(names...)
+}
+
 func (p *planner) selectUnifiedWrapper() (Step, bool) {
 	if !p.canUseWrappers() || p.gitScoped || p.hasFilters || p.opts.Mode != ModeCheck {
 		return Step{}, false
 	}
+	if p.opts.Config != nil && p.opts.Config.HasAnyPhaseOverride() {
+		return Step{}, false
+	}
 	for _, name := range []string{"make", "just"} {
+		if p.isToolDisabled(name, name+"-check") {
+			continue
+		}
 		bs, ok := p.findRootBuildSystem(name)
 		if !ok || !p.available(name) {
 			continue
@@ -286,11 +317,54 @@ func (p *planner) planPhase(phase profile.Phase, changedFiles []string) []Step {
 					return steps
 				}
 			}
-		} else if step, ok := p.selectPhaseWrapper(phase); ok {
-			return []Step{step}
+		} else {
+			if step, ok := p.selectRepoPhaseOverride(phase); ok {
+				return []Step{step}
+			}
+			if !p.hasUnitPhaseOverride(phase) {
+				if step, ok := p.selectPhaseWrapper(phase); ok {
+					return []Step{step}
+				}
+			}
 		}
 	}
 	return p.planDirectPhase(phase, changedFiles)
+}
+
+func (p *planner) selectRepoPhaseOverride(phase profile.Phase) (Step, bool) {
+	if p.opts.Config == nil || p.opts.Direct {
+		return Step{}, false
+	}
+	cmd, ok := p.opts.Config.RepoPhaseCommand(phase, p.opts.Mode == ModeFix)
+	if !ok {
+		return Step{}, false
+	}
+	return Step{
+		Name:      "config-" + string(phase),
+		Phase:     phase,
+		Unit:      dotRoot,
+		Dir:       dotRoot,
+		Command:   cmd[0],
+		Args:      append([]string(nil), cmd[1:]...),
+		Timeout:   configuredPhaseTimeout(phase),
+		Scope:     ScopeWrapper,
+		IsWrapper: true,
+		Mode:      p.opts.Mode,
+	}, true
+}
+
+func (p *planner) hasUnitPhaseOverride(phase profile.Phase) bool {
+	if p.opts.Config == nil || p.opts.Direct {
+		return false
+	}
+	return p.opts.Config.HasUnitPhaseOverride(phase, p.opts.Mode == ModeFix)
+}
+
+func configuredPhaseTimeout(phase profile.Phase) time.Duration {
+	if phase == profile.PhaseTest {
+		return 5 * time.Minute
+	}
+	return 3 * time.Minute
 }
 
 func (p *planner) selectPhaseWrapper(phase profile.Phase) (Step, bool) {
@@ -366,12 +440,15 @@ func findTarget(targets []profile.Task, names ...string) (profile.Task, bool) {
 
 func (p *planner) findTaskWrapper(phase profile.Phase, runners, targetNames []string, timeout time.Duration) (Step, bool) {
 	for _, runner := range runners {
+		if p.isToolDisabled(runner) {
+			continue
+		}
 		bs, ok := p.findRootBuildSystem(runner)
 		if !ok || !p.available(runner) {
 			continue
 		}
 		t, found := findTarget(bs.Targets, targetNames...)
-		if !found {
+		if !found || p.isToolDisabled(runner+"-"+t.Name) {
 			continue
 		}
 		return Step{
@@ -554,25 +631,8 @@ func nearestBazelPkg(startDir string, fileSet map[string]struct{}) (string, bool
 }
 
 func (p *planner) planDirectPhase(phase profile.Phase, changedFiles []string) []Step {
-	groups := make(map[unitLangKey][]stack.ToolSpec)
-	for _, spec := range p.specs {
-		if spec.Phase != phase || spec.Language == "" || isWrapperCommand(spec.Command) {
-			continue
-		}
-		lang := NormalizeLanguage(spec.Language)
-		unit := cleanRel(spec.Dir)
-		if len(p.langs) > 0 && !p.langs[lang] {
-			continue
-		}
-		if len(p.units) > 0 && !p.units[unit] {
-			continue
-		}
-		if !p.specEligibleForMode(spec) {
-			continue
-		}
-		key := unitLangKey{unit: unit, lang: lang}
-		groups[key] = append(groups[key], spec)
-	}
+	unitOverrides := p.collectUnitPhaseOverrides(phase, changedFiles)
+	groups := p.groupDirectSpecs(phase, unitOverrides)
 
 	keys := make([]unitLangKey, 0, len(groups))
 	for k := range groups {
@@ -590,7 +650,145 @@ func (p *planner) planDirectPhase(phase profile.Phase, changedFiles []string) []
 		candidates := sortCandidates(groups[key])
 		steps = append(steps, p.selectDirectStep(key, phase, candidates, changedFiles))
 	}
+	steps = append(steps, sortedUnitOverrideSteps(unitOverrides)...)
+	slices.SortStableFunc(steps, func(a, b Step) int {
+		if c := strings.Compare(a.Unit, b.Unit); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Language, b.Language)
+	})
 	return steps
+}
+
+func (p *planner) groupDirectSpecs(phase profile.Phase, unitOverrides map[string]Step) map[unitLangKey][]stack.ToolSpec {
+	groups := make(map[unitLangKey][]stack.ToolSpec)
+	for _, spec := range p.specs {
+		if spec.Phase != phase || spec.Language == "" || isWrapperCommand(spec.Command) {
+			continue
+		}
+		lang := NormalizeLanguage(spec.Language)
+		unit := cleanRel(spec.Dir)
+		if _, overridden := unitOverrides[unit]; overridden {
+			continue
+		}
+		if len(p.langs) > 0 && !p.langs[lang] {
+			continue
+		}
+		if len(p.units) > 0 && !p.units[unit] {
+			continue
+		}
+		if !p.specEligibleForMode(spec) {
+			continue
+		}
+		key := unitLangKey{unit: unit, lang: lang}
+		groups[key] = append(groups[key], spec)
+	}
+	return groups
+}
+
+func (p *planner) collectUnitPhaseOverrides(phase profile.Phase, changedFiles []string) map[string]Step {
+	if p.opts.Config == nil || p.opts.Direct {
+		return nil
+	}
+	isFix := p.opts.Mode == ModeFix
+	overrides := make(map[string]Step)
+	for _, u := range p.opts.Config.Units {
+		if u.Disable {
+			continue
+		}
+		unitPath := cleanRel(u.Path)
+		if len(p.units) > 0 && !p.units[unitPath] {
+			continue
+		}
+		cmd, ok := p.opts.Config.UnitPhaseCommand(unitPath, phase, isFix)
+		if !ok {
+			continue
+		}
+		unitLangs := p.unitLanguages(unitPath, u.Languages)
+		if !p.matchesLanguageFilter(unitLangs) {
+			continue
+		}
+		step := Step{
+			Name:     "config-" + string(phase),
+			Phase:    phase,
+			Language: singleUnitLanguage(unitLangs),
+			Unit:     unitPath,
+			Dir:      unitPath,
+			Command:  cmd[0],
+			Args:     append([]string(nil), cmd[1:]...),
+			Timeout:  configuredPhaseTimeout(phase),
+			Scope:    ScopeUnit,
+			Mode:     p.opts.Mode,
+		}
+		if p.gitScoped && len(scopeFilesToDir(changedFiles, unitPath)) == 0 {
+			step.Skipped = true
+			step.SkipReason = "no matching changed files"
+		}
+		overrides[unitPath] = step
+	}
+	return overrides
+}
+
+func (p *planner) unitLanguages(unitPath string, cfgLangs []string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(raw string) {
+		norm := NormalizeLanguage(raw)
+		if norm == "" {
+			return
+		}
+		if _, ok := seen[norm]; ok {
+			return
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	for _, l := range cfgLangs {
+		add(l)
+	}
+	for _, u := range p.prof.Units {
+		if cleanRel(u.Path) == unitPath {
+			for _, st := range u.Languages {
+				add(st.Name)
+			}
+		}
+	}
+	return out
+}
+
+func (p *planner) matchesLanguageFilter(unitLangs []string) bool {
+	if len(p.langs) == 0 {
+		return true
+	}
+	for _, l := range unitLangs {
+		if p.langs[l] {
+			return true
+		}
+	}
+	return false
+}
+
+func singleUnitLanguage(langs []string) string {
+	if len(langs) == 1 {
+		return langs[0]
+	}
+	return ""
+}
+
+func sortedUnitOverrideSteps(overrides map[string]Step) []Step {
+	if len(overrides) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(overrides))
+	for k := range overrides {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]Step, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, overrides[k])
+	}
+	return out
 }
 
 func (p *planner) specEligibleForMode(spec stack.ToolSpec) bool {
@@ -905,24 +1103,7 @@ func isJSPackageManager(cmd string) bool {
 
 // NormalizeLanguage canonicalizes common language aliases to profile names.
 func NormalizeLanguage(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "golang", "go":
-		return "go"
-	case "py", "python":
-		return "python"
-	case "js", "javascript":
-		return "javascript"
-	case "ts", "typescript":
-		return "typescript"
-	case "rs", "rust":
-		return "rust"
-	case "sh", "bash", "zsh", "shell":
-		return "shell"
-	case "proto", "protobuf":
-		return "protobuf"
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
-	}
+	return profile.NormalizeLanguage(raw)
 }
 
 func normalizeChangedFiles(files []string) []string {

@@ -9,12 +9,10 @@ import (
 	"strings"
 
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/render"
-	"github.com/jaeyeom/experimental/devtools/devcheck/internal/repo"
-	"github.com/jaeyeom/experimental/devtools/devcheck/internal/stack"
 )
 
 func runInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	opts, targetPath, err := parseInspectArgs(args, stderr)
+	opts, targetPath, configPath, err := parseInspectArgs(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -22,19 +20,7 @@ func runInspect(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 2
 	}
 
-	dir, err := resolveDir(targetPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-
-	idx, err := repo.Open(ctx, dir, repo.Options{})
-	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-
-	prof, _, err := stack.DefaultRegistry().Inspect(idx, stack.OSProber{})
+	prof, _, _, _, err := inspectRepository(ctx, targetPath, configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
@@ -47,7 +33,7 @@ func runInspect(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	return 0
 }
 
-func parseInspectArgs(args []string, stderr io.Writer) (render.Options, string, error) {
+func parseInspectArgs(args []string, stderr io.Writer) (render.Options, string, string, error) {
 	fs := flag.NewFlagSet("devcheck inspect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -60,31 +46,33 @@ func parseInspectArgs(args []string, stderr io.Writer) (render.Options, string, 
 	var opts render.Options
 	var rawSections string
 	var rawDepth string
+	var configPath string
 	fs.BoolVar(&opts.JSON, "json", false, "Emit deterministic JSON encoding of RepoProfile")
 	fs.StringVar(&rawSections, "sections", "", "Comma-separated sections to emit (stack,tasks,ci,layout,configs,guides)")
 	fs.StringVar(&rawDepth, "depth", string(render.DepthSummary), "Output detail level (summary or full)")
+	fs.StringVar(&configPath, "config", "", "Path to .devcheck.yaml configuration file")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return render.Options{}, "", flag.ErrHelp
+			return render.Options{}, "", "", flag.ErrHelp
 		}
-		return render.Options{}, "", fmt.Errorf("parse inspect flags: %w", err)
+		return render.Options{}, "", "", fmt.Errorf("parse inspect flags: %w", err)
 	}
 
 	sections, err := render.ParseSections(rawSections)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return render.Options{}, "", fmt.Errorf("parse sections: %w", err)
+		return render.Options{}, "", "", fmt.Errorf("parse sections: %w", err)
 	}
 	depth, err := render.ParseDepth(rawDepth)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return render.Options{}, "", fmt.Errorf("parse depth: %w", err)
+		return render.Options{}, "", "", fmt.Errorf("parse depth: %w", err)
 	}
 	if fs.NArg() > 1 {
 		err := fmt.Errorf("unexpected extra arguments: %s", strings.Join(fs.Args()[1:], " "))
 		fmt.Fprintln(stderr, err)
-		return render.Options{}, "", err
+		return render.Options{}, "", "", err
 	}
 
 	opts.Sections = sections
@@ -93,5 +81,5 @@ func parseInspectArgs(args []string, stderr io.Writer) (render.Options, string, 
 	if fs.NArg() == 1 {
 		targetPath = fs.Arg(0)
 	}
-	return opts, targetPath, nil
+	return opts, targetPath, configPath, nil
 }

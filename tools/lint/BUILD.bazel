@@ -272,6 +272,7 @@ filegroup(
         "//devtools/devcheck/internal/render:go_srcs",
         "//devtools/devcheck/internal/repo:go_srcs",
         "//devtools/devcheck/internal/stack:go_srcs",
+        "//devtools/devcheck/internal/usercfg:go_srcs",
         "//devtools/diskreclaim:go_srcs",
         "//devtools/diskreclaim/cmd/diskreclaim:go_srcs",
         "//devtools/diskwatch:go_srcs",

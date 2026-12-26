@@ -191,4 +191,24 @@ func TestWriteDoctorCompactAndJSON(t *testing.T) {
 	if decoded.Tool != "devcheck" || decoded.Status != DoctorStatusFail || len(decoded.Missing) != 1 {
 		t.Fatalf("unexpected decoded doctor: %+v", decoded)
 	}
+
+	// Non-tool failed check (e.g. invalid .devcheck.yaml) renders cleanly.
+	cfgFail := &DoctorReport{
+		Tool:   "devcheck",
+		Status: DoctorStatusFail,
+		Root:   "/repo",
+		Name:   "demo",
+		Checks: []DoctorCheck{
+			{Name: "config", Status: DoctorStatusFail, Detail: "validate config .devcheck.yaml: unsupported version 2"},
+		},
+	}
+	buf.Reset()
+	if err := WriteDoctor(&buf, cfgFail, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"checks:", "FAIL  config: validate config .devcheck.yaml: unsupported version 2", "status: fail"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("doctor config failure output missing %q:\n%s", want, buf.String())
+		}
+	}
 }

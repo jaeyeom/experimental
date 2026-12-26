@@ -11,6 +11,7 @@ import (
 
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/repo"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/usercfg"
 )
 
 type fakeProber struct {
@@ -353,5 +354,79 @@ func TestInspectPythonVersionFallbackAndRequirements(t *testing.T) {
 	}
 	if th := findToolHealth(t, prof, "python3"); !th.Available {
 		t.Fatalf("expected python3 available: %+v", th)
+	}
+}
+
+func TestInspectWithConfigOverrides(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureFile(t, root, "go.mod", "module example.com/cfg\n\ngo 1.26.0\n")
+	writeFixtureFile(t, root, "main.go", "package main\nfunc main() {}\n")
+	writeFixtureFile(t, root, "Makefile", "test:\n\tgo test ./...\ninternal-gen:\n\techo gen\n")
+	writeFixtureFile(t, root, "legacy/package.json", `{"scripts":{"lint":"eslint ."}}`)
+	writeFixtureFile(t, root, "legacy/old.js", "console.log(1);\n")
+	writeFixtureFile(t, root, "web/app.ts", "export const x = 1;\n")
+	cfgContent := `
+version: 1
+units:
+  - path: legacy
+    disable: true
+  - path: web
+    languages: [typescript]
+disable_tools:
+  - golangci-lint
+inspect:
+  hide_tasks:
+    - "internal-*"
+  notes:
+    - "Run make generate after editing schema"
+`
+	writeFixtureFile(t, root, ".devcheck.yaml", cfgContent)
+
+	cfg, err := usercfg.Load(root, "")
+	if err != nil {
+		t.Fatalf("usercfg.Load failed: %v", err)
+	}
+	idx, err := repo.Open(context.Background(), root, repo.Options{IgnorePatterns: cfg.Ignore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, specs, err := DefaultRegistry().InspectWithConfig(idx, fakeProber{available: map[string]string{"go": "/bin/go"}}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if prof.ConfigFiles["devcheck"] != ".devcheck.yaml" {
+		t.Fatalf("ConfigFiles = %+v, want devcheck=.devcheck.yaml", prof.ConfigFiles)
+	}
+	if !slices.Contains(prof.Guides, ".devcheck.yaml") {
+		t.Fatalf("Guides = %v, want .devcheck.yaml", prof.Guides)
+	}
+	if !reflect.DeepEqual(prof.Notes, []string{"Run make generate after editing schema"}) {
+		t.Fatalf("Notes = %v", prof.Notes)
+	}
+	for _, u := range prof.Units {
+		if u.Path == "legacy" {
+			t.Fatalf("expected legacy unit to be disabled: %+v", prof.Units)
+		}
+	}
+	web := findUnit(t, prof, "web")
+	if len(web.Languages) != 1 || web.Languages[0].Name != "typescript" || web.Languages[0].FileCount != 1 {
+		t.Fatalf("unexpected custom web unit: %+v", web)
+	}
+	makeBS := findBuildSystem(t, prof, "make", ".")
+	for _, target := range makeBS.Targets {
+		if target.Name == "internal-gen" {
+			t.Fatalf("expected internal-gen target to be hidden: %+v", makeBS.Targets)
+		}
+	}
+	for _, spec := range specs {
+		if spec.Name == "golangci-lint" || spec.Dir == "legacy" {
+			t.Fatalf("unexpected spec survived filtering: %+v", spec)
+		}
+	}
+	for _, ts := range prof.ToolHealth {
+		if ts.Name == "golangci-lint" {
+			t.Fatalf("expected disabled tool excluded from ToolHealth: %+v", prof.ToolHealth)
+		}
 	}
 }

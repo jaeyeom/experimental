@@ -134,6 +134,7 @@ type RepoProfile struct {
 	Infra         []string          `json:"infra,omitempty"`
 	ConfigFiles   map[string]string `json:"configFiles,omitempty"`
 	ToolHealth    []ToolStatus      `json:"toolHealth,omitempty"`
+	Notes         []string          `json:"notes,omitempty"`
 }
 
 // BuildSystemInfo describes a detected build system root and its targets/configs.
@@ -403,6 +404,7 @@ func (p *RepoProfile) Normalize() {
 	p.Guides = normalizePaths(p.Guides)
 	p.Infra = dedupeSort(p.Infra)
 	p.ConfigFiles = normalizeConfigMap(p.ConfigFiles)
+	p.Notes = normalizeNotes(p.Notes)
 	normalizeBuildSystems(p.BuildSystems)
 	normalizeUnits(p.Units)
 	normalizeCIJobs(p.CI)
@@ -546,4 +548,49 @@ func cleanRelPath(p string) string {
 		return "."
 	}
 	return path.Clean(filepath.ToSlash(p))
+}
+
+func normalizeNotes(notes []string) []string {
+	if len(notes) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(notes))
+	out := make([]string, 0, len(notes))
+	for _, note := range notes {
+		trimmed := strings.TrimSpace(note)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// NormalizeLanguage canonicalizes common language aliases to profile names.
+func NormalizeLanguage(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "golang", "go":
+		return "go"
+	case "py", "python":
+		return "python"
+	case "js", "javascript":
+		return "javascript"
+	case "ts", "typescript":
+		return "typescript"
+	case "rs", "rust":
+		return "rust"
+	case "sh", "bash", "zsh", "shell":
+		return "shell"
+	case "proto", "protobuf":
+		return "protobuf"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
 }

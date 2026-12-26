@@ -12,11 +12,20 @@ import (
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/plan"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/profile"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/render"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/repo"
 	"github.com/jaeyeom/experimental/devtools/devcheck/internal/stack"
+	"github.com/jaeyeom/experimental/devtools/devcheck/internal/usercfg"
 )
 
+type doctorFlags struct {
+	offline    bool
+	jsonOut    bool
+	configPath string
+	targetPath string
+}
+
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	offline, jsonOut, targetPath, err := parseDoctorArgs(args, stderr)
+	df, err := parseDoctorArgs(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -24,28 +33,57 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 2
 	}
 
-	prof, specs, _, err := inspectRepository(ctx, targetPath)
+	prof, specs, cfg, cfgErr, err := inspectForDoctor(ctx, df.targetPath, df.configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
 
-	doc, err := buildDoctorReport(prof, specs, offline, stack.OSProber{})
+	doc, err := buildDoctorReport(prof, specs, df.offline, stack.OSProber{}, cfg, cfgErr)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
-	if err := render.WriteDoctor(stdout, doc, jsonOut); err != nil {
+	if err := render.WriteDoctor(stdout, doc, df.jsonOut); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
-	if len(doc.Missing) > 0 {
+	if doc.Status == render.DoctorStatusFail {
 		return 1
 	}
 	return 0
 }
 
-func parseDoctorArgs(args []string, stderr io.Writer) (offline, jsonOut bool, targetPath string, err error) {
+func inspectForDoctor(ctx context.Context, targetPath, configPath string) (*profile.RepoProfile, []stack.ToolSpec, *usercfg.Config, error, error) {
+	dir, err := resolveDir(targetPath)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	resolvedCfg, err := resolveOptionalConfigPath(configPath)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	cfg, cfgErr := usercfg.Load(dir, resolvedCfg)
+	var ignore []string
+	var activeCfg *usercfg.Config
+	if cfgErr != nil {
+		cfgErr = fmt.Errorf("load config: %w", cfgErr)
+	} else if cfg != nil {
+		ignore = cfg.Ignore
+		activeCfg = cfg
+	}
+	idx, err := repo.Open(ctx, dir, repo.Options{IgnorePatterns: ignore})
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("open repository: %w", err)
+	}
+	prof, specs, err := stack.DefaultRegistry().InspectWithConfig(idx, stack.OSProber{}, activeCfg)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("inspect repository: %w", err)
+	}
+	return prof, specs, activeCfg, cfgErr, nil
+}
+
+func parseDoctorArgs(args []string, stderr io.Writer) (doctorFlags, error) {
 	fs := flag.NewFlagSet("devcheck doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -54,31 +92,34 @@ func parseDoctorArgs(args []string, stderr io.Writer) (offline, jsonOut bool, ta
 		fmt.Fprintf(stderr, "Options:\n")
 		fs.PrintDefaults()
 	}
-	fs.BoolVar(&offline, "offline", false, "Skip network-dependent checks (preserved for toolcli compatibility)")
-	fs.BoolVar(&jsonOut, "json", false, "Emit JSON report compatible with toolcli conventions")
+	var df doctorFlags
+	fs.BoolVar(&df.offline, "offline", false, "Skip network-dependent checks (preserved for toolcli compatibility)")
+	fs.BoolVar(&df.jsonOut, "json", false, "Emit JSON report compatible with toolcli conventions")
+	fs.StringVar(&df.configPath, "config", "", "Path to .devcheck.yaml configuration file")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return false, false, "", flag.ErrHelp
+			return doctorFlags{}, flag.ErrHelp
 		}
-		return false, false, "", fmt.Errorf("parse doctor flags: %w", err)
+		return doctorFlags{}, fmt.Errorf("parse doctor flags: %w", err)
 	}
 	if fs.NArg() > 1 {
 		extraErr := fmt.Errorf("unexpected extra arguments: %s", strings.Join(fs.Args()[1:], " "))
 		fmt.Fprintln(stderr, extraErr)
-		return false, false, "", extraErr
+		return doctorFlags{}, extraErr
 	}
 	if fs.NArg() == 1 {
-		targetPath = fs.Arg(0)
+		df.targetPath = fs.Arg(0)
 	}
-	return offline, jsonOut, targetPath, nil
+	return df, nil
 }
 
-func buildDoctorReport(prof *profile.RepoProfile, specs []stack.ToolSpec, offline bool, prober stack.ToolProber) (*render.DoctorReport, error) {
+func buildDoctorReport(prof *profile.RepoProfile, specs []stack.ToolSpec, offline bool, prober stack.ToolProber, cfg *usercfg.Config, cfgErr error) (*render.DoctorReport, error) {
 	directPlan, err := plan.Build(prof, specs, plan.Options{
 		Mode:   plan.ModeCheck,
 		Direct: true,
 		Prober: prober,
+		Config: cfg,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build doctor plan: %w", err)
@@ -102,11 +143,11 @@ func buildDoctorReport(prof *profile.RepoProfile, specs []stack.ToolSpec, offlin
 	stacks := collectStackNames(prof)
 	configs := collectAllConfigs(prof)
 	status := render.DoctorStatusOK
-	if len(missing) > 0 {
+	if len(missing) > 0 || cfgErr != nil {
 		status = render.DoctorStatusFail
 	}
 
-	checks := buildDoctorChecks(stacks, configs, available, missing, offline)
+	checks := buildDoctorChecks(prof.Root, stacks, configs, available, missing, offline, cfg, cfgErr)
 	return &render.DoctorReport{
 		Tool:      "devcheck",
 		Status:    status,
@@ -211,7 +252,7 @@ func collectAllConfigs(prof *profile.RepoProfile) map[string]string {
 	return out
 }
 
-func buildDoctorChecks(stacks []string, configs map[string]string, available, missing []profile.ToolStatus, offline bool) []render.DoctorCheck {
+func buildDoctorChecks(root string, stacks []string, configs map[string]string, available, missing []profile.ToolStatus, offline bool, cfg *usercfg.Config, cfgErr error) []render.DoctorCheck {
 	checks := []render.DoctorCheck{
 		{
 			Name:   "stacks",
@@ -223,6 +264,20 @@ func buildDoctorChecks(stacks []string, configs map[string]string, available, mi
 			Status: render.DoctorStatusOK,
 			Detail: fmt.Sprintf("%d detected", len(configs)),
 		},
+	}
+	if cfgErr != nil {
+		checks = append(checks, render.DoctorCheck{
+			Name:   "config",
+			Status: render.DoctorStatusFail,
+			Detail: cfgErr.Error(),
+			Hint:   "fix .devcheck.yaml schema or --config path",
+		})
+	} else if cfg != nil {
+		checks = append(checks, render.DoctorCheck{
+			Name:   "config",
+			Status: render.DoctorStatusOK,
+			Detail: cfg.DisplayPath(root) + " (valid)",
+		})
 	}
 	if offline {
 		checks = append(checks, render.DoctorCheck{

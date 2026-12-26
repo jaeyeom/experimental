@@ -223,3 +223,52 @@ func TestOpenGitFallbackOnLsFilesErrorAndUnbornHead(t *testing.T) {
 		t.Fatal("expected app.go in fallback index")
 	}
 }
+
+func TestOpenRespectsIgnorePatternsInGitAndWalkModes(t *testing.T) {
+	patterns := []string{"testdata/**", "generated/", "*.pb.go"}
+
+	// Non-git walk mode.
+	walkRoot := t.TempDir()
+	writeTestFile(t, walkRoot, "main.go", "package main\n")
+	writeTestFile(t, walkRoot, ".devcheck.yaml", "version: 1\n")
+	writeTestFile(t, walkRoot, "testdata/fixture.go", "package fixture\n")
+	writeTestFile(t, walkRoot, "testdata/sub/deep.go", "package sub\n")
+	writeTestFile(t, walkRoot, "generated/code.go", "package gen\n")
+	writeTestFile(t, walkRoot, "api/v1/svc.pb.go", "package v1\n")
+
+	walkIdx, err := Open(context.Background(), walkRoot, Options{IgnorePatterns: patterns})
+	if err != nil {
+		t.Fatalf("Open walk failed: %v", err)
+	}
+	wantFiles := []string{".devcheck.yaml", "main.go"}
+	if !reflect.DeepEqual(walkIdx.Files(), wantFiles) {
+		t.Fatalf("walk Files = %v, want %v", walkIdx.Files(), wantFiles)
+	}
+	if !reflect.DeepEqual(walkIdx.Guides(), []string{".devcheck.yaml"}) {
+		t.Fatalf("walk Guides = %v", walkIdx.Guides())
+	}
+
+	// Git-indexed mode.
+	gitRoot := t.TempDir()
+	if err := os.Mkdir(filepath.Join(gitRoot, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeGitRunner{
+		outputs: map[string][]byte{
+			"ls-files --cached --others --exclude-standard -z": []byte(
+				".devcheck.yaml\x00main.go\x00testdata/fixture.go\x00testdata/sub/deep.go\x00generated/code.go\x00api/v1/svc.pb.go\x00",
+			),
+			"symbolic-ref --short refs/remotes/origin/HEAD": []byte("origin/main\n"),
+		},
+	}
+	gitIdx, err := Open(context.Background(), gitRoot, Options{
+		GitRunner:      runner,
+		IgnorePatterns: patterns,
+	})
+	if err != nil {
+		t.Fatalf("Open git failed: %v", err)
+	}
+	if !reflect.DeepEqual(gitIdx.Files(), wantFiles) {
+		t.Fatalf("git Files = %v, want %v", gitIdx.Files(), wantFiles)
+	}
+}

@@ -167,6 +167,7 @@ func filterProfileJSON(prof *profile.RepoProfile, selected map[Section]bool) pro
 	}
 	if selected[SectionGuides] {
 		out.Guides = prof.Guides
+		out.Notes = prof.Notes
 	}
 	if selected[SectionConfigs] {
 		out.ConfigFiles = prof.ConfigFiles
@@ -179,6 +180,7 @@ func filterProfileJSON(prof *profile.RepoProfile, selected map[Section]bool) pro
 		out.Units = prof.Units
 		out.Infra = prof.Infra
 		out.ToolHealth = prof.ToolHealth
+		out.Notes = prof.Notes
 		return out
 	}
 	if selected[SectionTasks] {
@@ -254,6 +256,9 @@ func writeCompactProfile(w io.Writer, prof *profile.RepoProfile, selected map[Se
 	}
 	if shouldWriteLayout(prof, selected, full) {
 		writeLayoutSection(&buf, prof.Units, full)
+	}
+	if shouldWriteNotes(prof, selected) {
+		writeNotesSection(&buf, prof.Notes, full)
 	}
 	if wantSection(selected, SectionStack) {
 		writeMissingToolsSection(&buf, prof.ToolHealth, full)
@@ -619,6 +624,33 @@ func buildLayoutEntries(units []profile.Unit, full bool) []string {
 	return entries
 }
 
+func shouldWriteNotes(prof *profile.RepoProfile, selected map[Section]bool) bool {
+	if len(prof.Notes) == 0 {
+		return false
+	}
+	return len(selected) == 0 || selected[SectionGuides] || selected[SectionStack]
+}
+
+func writeNotesSection(buf *bytes.Buffer, notes []string, full bool) {
+	if len(notes) == 0 {
+		return
+	}
+	buf.WriteString("notes:\n")
+	limit := capLimit(full, summaryListCap)
+	shown := notes
+	extra := 0
+	if limit > 0 && len(notes) > limit {
+		shown = notes[:limit]
+		extra = len(notes) - limit
+	}
+	for _, note := range shown {
+		fmt.Fprintf(buf, "  %s\n", note)
+	}
+	if extra > 0 {
+		fmt.Fprintf(buf, "  +%d more\n", extra)
+	}
+}
+
 func writeMissingToolsSection(buf *bytes.Buffer, statuses []profile.ToolStatus, full bool) {
 	var missing []profile.ToolStatus
 	for _, ts := range statuses {
@@ -699,6 +731,7 @@ func cloneProfile(src *profile.RepoProfile) profile.RepoProfile {
 		Infra:         append([]string(nil), src.Infra...),
 		ConfigFiles:   cloneMap(src.ConfigFiles),
 		CI:            append([]profile.CIJob(nil), src.CI...),
+		Notes:         append([]string(nil), src.Notes...),
 		ToolHealth:    make([]profile.ToolStatus, len(src.ToolHealth)),
 		BuildSystems:  make([]profile.BuildSystemInfo, len(src.BuildSystems)),
 		Units:         make([]profile.Unit, len(src.Units)),
