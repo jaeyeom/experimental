@@ -53,16 +53,32 @@
     - name: Ensure gh-stack extension is present
       when: ansible_facts['env']['TERMUX_VERSION'] is not defined
       block:
+        - name: Check gh authentication for gh-stack extension
+          command: gh auth status --hostname github.com
+          register: gh_auth_status
+          failed_when: false
+          changed_when: False
+          when: not (setup_dev_offline | default(false) | bool)
+
+        - name: Warn that gh-stack extension is skipped without gh authentication
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: Skipping the gh-stack extension because the gh
+              authentication check failed. Run 'gh auth login' and rerun this
+              playbook, or run 'gh auth status' for details.
+          when: gh_auth_status.rc | default(0) != 0
+
         - name: Check if gh-stack extension is installed
           shell: gh extension list | grep -q 'gh-stack'
           register: gh_stack_installed
           failed_when: false
           changed_when: False
+          when: gh_auth_status.rc | default(0) == 0
 
         - name: Install gh-stack extension
           command: gh extension install github/gh-stack
-          when: gh_stack_installed.rc != 0
+          when: gh_auth_status.rc | default(0) == 0 and gh_stack_installed.rc != 0
 
         - name: Upgrade gh-stack extension
           command: gh extension upgrade gh-stack
-          when: gh_stack_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)
+          when: gh_auth_status.rc | default(0) == 0 and gh_stack_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)

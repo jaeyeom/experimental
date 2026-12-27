@@ -17,6 +17,21 @@
             gh_repox_playbook_imported: true
           when: gh_repox_playbook_imported is not defined
 
+    - name: Check gh authentication for gh-repox extension
+      command: gh auth status --hostname github.com
+      register: gh_auth_status
+      failed_when: false
+      changed_when: False
+      when: not (setup_dev_offline | default(false) | bool)
+
+    - name: Fail if gh is not authenticated for gh-repox extension
+      ansible.builtin.fail:
+        msg: >-
+          Cannot install the gh-repox extension because the gh
+          authentication check failed. Run 'gh auth login' and rerun this
+          playbook, or run 'gh auth status' for details.
+      when: gh_auth_status.rc | default(0) != 0
+
     - name: Check if gh-repox extension is installed
       shell: gh extension list | grep -q 'gh-repox'
       register: gh_repox_installed

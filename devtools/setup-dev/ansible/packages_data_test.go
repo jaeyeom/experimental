@@ -714,6 +714,7 @@ func TestGhPlaybookInstallsGhStackExtension(t *testing.T) {
 		"gh extension install github/gh-stack",
 		"gh extension upgrade gh-stack",
 		"gh extension list | grep -q 'gh-stack'",
+		"Skipping the gh-stack extension",
 		"when: " + WhenNotTermux,
 	} {
 		if !strings.Contains(got, want) {

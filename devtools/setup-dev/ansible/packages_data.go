@@ -111,9 +111,10 @@ var packages = []PackageData{
 }
 
 // ghStackExtensionSuffix is appended to the gh playbook so the extension is
-// installed whenever gh itself is installed.
+// installed whenever gh itself is installed. Many playbooks import gh only for
+// the binary, so a logged-out gh skips the extension instead of failing.
 func ghStackExtensionSuffix() string {
-	tasks := GhExtensionInstallMethod{Repo: "github/gh-stack"}.RenderBlockInstallTask("gh-stack")
+	tasks := GhExtensionInstallMethod{Repo: "github/gh-stack", AuthOptional: true}.RenderBlockInstallTask("gh-stack")
 	return `
 
     - name: Ensure gh-stack extension is present

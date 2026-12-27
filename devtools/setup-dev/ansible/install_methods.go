@@ -948,6 +948,11 @@ func (s ShellInstallMethod) RenderBlockInstallTask(command string) string {
 // 'gh extension upgrade' to ensure they stay up-to-date.
 type GhExtensionInstallMethod struct {
 	Repo string // Full GitHub repository (e.g., "jaeyeom/gh-repox")
+
+	// AuthOptional skips the extension with a warning when gh is not
+	// authenticated, instead of failing the playbook. Use it for extensions
+	// that are extras of a playbook with another main purpose.
+	AuthOptional bool
 }
 
 func (g GhExtensionInstallMethod) GetMethodType() string {
@@ -967,22 +972,63 @@ func (g GhExtensionInstallMethod) extensionName() string {
 	return parts[len(parts)-1]
 }
 
+// renderAuthTasks checks gh authentication. Every 'gh extension' subcommand
+// exits non-zero when logged out, which would otherwise look like a missing
+// extension. The check contacts GitHub, so offline runs skip it, and
+// default(0) then treats gh as authenticated.
+func (g GhExtensionInstallMethod) renderAuthTasks(command string) string {
+	tasks := `    - name: Check gh authentication for ` + command + ` extension
+      command: gh auth status --hostname github.com
+      register: gh_auth_status
+      failed_when: false
+      changed_when: False
+      when: not (setup_dev_offline | default(false) | bool)
+
+`
+	if g.AuthOptional {
+		return tasks + `    - name: Warn that ` + command + ` extension is skipped without gh authentication
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: Skipping the ` + command + ` extension because the gh
+          authentication check failed. Run 'gh auth login' and rerun this
+          playbook, or run 'gh auth status' for details.
+      when: gh_auth_status.rc | default(0) != 0
+
+`
+	}
+	return tasks + `    - name: Fail if gh is not authenticated for ` + command + ` extension
+      ansible.builtin.fail:
+        msg: >-
+          Cannot install the ` + command + ` extension because the gh
+          authentication check failed. Run 'gh auth login' and rerun this
+          playbook, or run 'gh auth status' for details.
+      when: gh_auth_status.rc | default(0) != 0
+
+`
+}
+
 func (g GhExtensionInstallMethod) RenderInstallTask(command string) string {
 	commandID := strings.ReplaceAll(command, "-", "_")
 	extName := g.extensionName()
-	return `    - name: Check if ` + command + ` extension is installed
+	checkWhen, authCond := "", ""
+	if g.AuthOptional {
+		const authenticated = "gh_auth_status.rc | default(0) == 0"
+		checkWhen = "\n      when: " + authenticated
+		authCond = authenticated + " and "
+	}
+	return g.renderAuthTasks(command) + `    - name: Check if ` + command + ` extension is installed
       shell: gh extension list | grep -q '` + extName + `'
       register: ` + commandID + `_installed
       failed_when: false
-      changed_when: False
+      changed_when: False` + checkWhen + `
 
     - name: Install ` + command + ` extension
       command: gh extension install ` + g.Repo + `
-      when: ` + commandID + `_installed.rc != 0
+      when: ` + authCond + commandID + `_installed.rc != 0
 
     - name: Upgrade ` + command + ` extension
       command: gh extension upgrade ` + extName + `
-      when: ` + commandID + `_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)`
+      when: ` + authCond + commandID + `_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)`
 }
 
 func (g GhExtensionInstallMethod) RenderBlockInstallTask(command string) string {

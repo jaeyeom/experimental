@@ -780,7 +780,26 @@ func TestGhExtensionInstallMethod(t *testing.T) {
 		"gh extension upgrade gh-repox",
 		"when: gh_repox_installed.rc != 0",
 		"when: gh_repox_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)",
+		"command: gh auth status --hostname github.com",
+		"ansible.builtin.fail:",
+		"when: gh_auth_status.rc | default(0) != 0",
 	})
+	// Extension commands exit non-zero when logged out, so auth comes first.
+	if strings.Index(got, "gh auth status") > strings.Index(got, "gh extension list") {
+		t.Errorf("auth check should precede extension commands:\n%s", got)
+	}
+}
+
+func TestGhExtensionInstallMethodAuthOptional(t *testing.T) {
+	got := GhExtensionInstallMethod{Repo: "github/gh-stack", AuthOptional: true}.RenderInstallTask("gh-stack")
+	assertContains(t, got, []string{
+		"command: gh auth status --hostname github.com",
+		"ansible.builtin.debug:",
+		"when: gh_auth_status.rc | default(0) == 0\n",
+		"when: gh_auth_status.rc | default(0) == 0 and gh_stack_installed.rc != 0",
+		"when: gh_auth_status.rc | default(0) == 0 and gh_stack_installed.rc == 0 and not (setup_dev_offline | default(false) | bool)",
+	})
+	assertNotContains(t, got, []string{"ansible.builtin.fail:"})
 }
 
 func TestAptRepoInstallMethod(t *testing.T) {
