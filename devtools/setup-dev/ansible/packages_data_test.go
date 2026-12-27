@@ -919,6 +919,27 @@ func TestGitleaksTool(t *testing.T) {
 	}
 }
 
+func TestCargoDenyTool(t *testing.T) {
+	tool := findPlatformSpecificTool(t, "cargo-deny")
+	if got, want := tool.platforms[PlatformDarwin], InstallMethod(BrewInstallMethod{Name: "cargo-deny"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("cargo-deny Darwin method = %#v, want %#v", got, want)
+	}
+	want := CargoInstallMethod{Name: "cargo-deny", Locked: true}
+	for _, p := range []PlatformName{PlatformDebianLike, PlatformTermux} {
+		if got := tool.platforms[p]; got != want {
+			t.Errorf("cargo-deny %s method = %#v, want %#v", p, got, want)
+		}
+	}
+
+	rustTools, err := os.ReadFile(filepath.Join(ansiblePlaybookDir(t), "setup-rust-tools.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rustTools), "- import_playbook: cargo-deny.yml") {
+		t.Errorf("setup-rust-tools.yml does not import cargo-deny.yml:\n%s", rustTools)
+	}
+}
+
 func TestCargoNextestTool(t *testing.T) {
 	tool := findPlatformSpecificTool(t, "cargo-nextest")
 	if got, want := tool.platforms[PlatformDarwin], InstallMethod(BrewInstallMethod{Name: "cargo-nextest"}); !reflect.DeepEqual(got, want) {

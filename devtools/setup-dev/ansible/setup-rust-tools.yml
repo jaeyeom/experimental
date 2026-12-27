@@ -3,12 +3,14 @@
 # - setup-cargo.yml provides: rustc, cargo, rustfmt, clippy + shell PATH setup
 # - rust-analyzer.yml provides: rust-analyzer (separate component/package)
 # - cargo-add.yml provides: cargo-add (cargo-edit)
+# - cargo-deny.yml provides: cargo-deny (dependency license/advisory/ban linter)
 # - cargo-outdated.yml provides: cargo-outdated
 # - cargo-nextest.yml provides: cargo-nextest (fast Rust test runner)
 # - sccache.yml provides: sccache (shared compilation cache; RUSTC_WRAPPER stays opt-in)
 - import_playbook: setup-cargo.yml
 - import_playbook: rust-analyzer.yml
 - import_playbook: cargo-add.yml
+- import_playbook: cargo-deny.yml
 - import_playbook: cargo-outdated.yml
 - import_playbook: cargo-nextest.yml
 - import_playbook: sccache.yml

@@ -627,6 +627,7 @@ sh_test(
         "buildozer.yml",
         "cargo.yml",
         "cargo-add.yml",
+        "cargo-deny.yml",
         "cargo-install-update.yml",
         "cargo-nextest.yml",
         "cargo-outdated.yml",
@@ -993,6 +994,28 @@ sh_test(
     data = [
         "cargo.yml",
         "cargo-add.yml",
+        "cargo-install-update.yml",
+        "gather-facts.yml",
+        "libssl-dev.yml",
+        "pkg-config.yml",
+        "rustup.yml",
+        "setup-cargo.yml",
+        "setup-rust.yml",
+        "setup-shell-profile.yml",
+    ],
+    tags = [
+        "ansible",
+        "local",
+    ],
+)
+
+sh_test(
+    name = "cargo-deny_syntax_test",
+    srcs = ["test_ansible_syntax.sh"],
+    args = ["cargo-deny.yml"],
+    data = [
+        "cargo.yml",
+        "cargo-deny.yml",
         "cargo-install-update.yml",
         "gather-facts.yml",
         "libssl-dev.yml",
@@ -4656,6 +4679,7 @@ sh_test(
     data = [
         "cargo.yml",
         "cargo-add.yml",
+        "cargo-deny.yml",
         "cargo-install-update.yml",
         "cargo-nextest.yml",
         "cargo-outdated.yml",
@@ -5542,6 +5566,7 @@ test_suite(
         ":buildifier_syntax_test",
         ":buildozer_syntax_test",
         ":cargo-add_syntax_test",
+        ":cargo-deny_syntax_test",
         ":cargo-install-update_syntax_test",
         ":cargo-nextest_syntax_test",
         ":cargo-outdated_syntax_test",

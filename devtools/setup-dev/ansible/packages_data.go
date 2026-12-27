@@ -320,6 +320,15 @@ var platformSpecificTools = []PlatformSpecificTool{
 		Imports: nil,
 	},
 	{
+		// Termux does not package cargo-deny, so it is built from source there.
+		command: "cargo-deny",
+		platforms: map[PlatformName]InstallMethod{
+			PlatformDarwin:     BrewInstallMethod{Name: "cargo-deny"},
+			PlatformDebianLike: CargoInstallMethod{Name: "cargo-deny", Locked: true},
+			PlatformTermux:     CargoInstallMethod{Name: "cargo-deny", Locked: true},
+		},
+	},
+	{
 		command: "cargo-install-update",
 		platforms: map[PlatformName]InstallMethod{
 			PlatformAll: CargoInstallMethod{Name: "cargo-update"},
