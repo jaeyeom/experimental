@@ -188,7 +188,7 @@ func TestGhExtension(t *testing.T) {
 }
 
 func TestUsesExperimentalRef(t *testing.T) {
-	exp := experimentalGoTool("slackwatch", "devtools/slackwatch/cmd/slackwatch")
+	exp := experimentalGoTool("healthsnap", "devtools/healthsnap/cmd/healthsnap")
 	if !exp.UsesExperimentalRef() {
 		t.Error("expected UsesExperimentalRef() = true for experimental GoTool")
 	}

@@ -314,25 +314,25 @@ func TestGoInstallMethodRenderInstallTask(t *testing.T) {
 	})
 
 	t.Run("experimental module uses experimental_ref defaulting to main", func(t *testing.T) {
-		method := GoInstallMethod{PkgPath: "github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch@main"}
-		got := method.RenderInstallTask("slackwatch")
+		method := GoInstallMethod{PkgPath: "github.com/jaeyeom/experimental/devtools/healthsnap/cmd/healthsnap@main"}
+		got := method.RenderInstallTask("healthsnap")
 
-		listTask := ansibleTask(t, got, "Determine the latest slackwatch version")
-		compareTask := ansibleTask(t, got, "Compare slackwatch installed and target versions")
-		installTask := ansibleTask(t, got, "Upgrade slackwatch")
+		listTask := ansibleTask(t, got, "Determine the latest healthsnap version")
+		compareTask := ansibleTask(t, got, "Compare healthsnap installed and target versions")
+		installTask := ansibleTask(t, got, "Upgrade healthsnap")
 		assertContains(t, listTask, []string{
 			`"github.com/jaeyeom/experimental@{{ experimental_ref | default('main') }}"`,
-			"slackwatch_module_path == 'github.com/jaeyeom/experimental'",
+			"healthsnap_module_path == 'github.com/jaeyeom/experimental'",
 		})
-		assertNotContains(t, listTask, []string{"slackwatch_module_path }}@"})
+		assertNotContains(t, listTask, []string{"healthsnap_module_path }}@"})
 		assertContains(t, compareTask, []string{
 			"--installed-module",
-			`"{{ slackwatch_module_path | default('') | trim }}"`,
+			`"{{ healthsnap_module_path | default('') | trim }}"`,
 			"--target-module",
 			"github.com/jaeyeom/experimental",
 		})
 		assertContains(t, installTask, []string{
-			"go install github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch@{{ experimental_ref | default('main') }}",
+			"go install github.com/jaeyeom/experimental/devtools/healthsnap/cmd/healthsnap@{{ experimental_ref | default('main') }}",
 		})
 		assertNotContains(t, got, []string{"@latest"})
 	})

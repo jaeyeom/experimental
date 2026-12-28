@@ -786,8 +786,8 @@ func TestSlackwatchSkillInstall(t *testing.T) {
 	}
 
 	slackwatch := read("slackwatch.yml")
-	if !strings.Contains(slackwatch, "command: go install github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch@{{ experimental_ref | default('main') }}") {
-		t.Error("slackwatch.yml missing go install of devtools/slackwatch/cmd/slackwatch with experimental_ref")
+	if !strings.Contains(slackwatch, "command: go install github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@{{ chorong_ref | default('main') }}") {
+		t.Error("slackwatch.yml missing go install of slackwatch/cmd/slackwatch with chorong_ref")
 	}
 
 	chorong := read("setup-chorong.yml")
@@ -1044,6 +1044,15 @@ func TestNoExperimentalModuleUsesLatest(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
+		for _, migrated := range []string{
+			"/devtools/slackwatch",
+			"/devtools/gh-nudge/",
+			"/devtools/gh-outbox",
+		} {
+			if strings.Contains(text, expMod+migrated) {
+				t.Errorf("%s still references %s, which moved to %s", entry.Name(), expMod+migrated, chorongMod)
+			}
+		}
 		if strings.Contains(text, expMod) {
 			for i, line := range strings.Split(text, "\n") {
 				if strings.Contains(line, "go install") || strings.Contains(line, "go list") || strings.Contains(line, "hub_client_version") {
@@ -1064,8 +1073,13 @@ func TestNoExperimentalModuleUsesLatest(t *testing.T) {
 			}
 		}
 		if strings.Contains(text, "go install "+chorongMod) {
+			ref := chorongVersion
+			switch entry.Name() {
+			case "gh-pr-review.yml", "slackwatch.yml":
+				ref = chorongUnreleasedVersion
+			}
 			for _, want := range []string{
-				"{{ chorong_ref | default('latest') }}",
+				"{{ chorong_ref | default('" + ref + "') }}",
 				"go_version_compare.py",
 			} {
 				if !strings.Contains(text, want) {

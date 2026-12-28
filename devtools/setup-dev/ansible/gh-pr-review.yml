@@ -36,15 +36,15 @@
             gh_pr_review_module_path: "{{ gh_pr_review_installed.stdout.split()[1] }}"
             gh_pr_review_module_version: "{{ gh_pr_review_installed.stdout.split()[2] }}"
         - name: Determine the latest gh-pr-review version
-          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/jaeyeom/experimental@{{ experimental_ref | default('main') }}"
+          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('main') }}"
           register: gh_pr_review_latest
           ignore_errors: yes
           changed_when: False
           when: >-
             not (setup_dev_offline | default(false) | bool) and
             gh_pr_review_module_path | length > 0 and
-            (gh_pr_review_module_path == 'github.com/jaeyeom/experimental' or
-            'github.com/jaeyeom/experimental'.startswith(gh_pr_review_module_path ~ '/'))
+            (gh_pr_review_module_path == 'github.com/chorong-sh/chorong' or
+            'github.com/chorong-sh/chorong'.startswith(gh_pr_review_module_path ~ '/'))
 
         - name: Debug module path and version
           debug:
@@ -73,7 +73,7 @@
           - --installed-module
           - "{{ gh_pr_review_module_path | default('') | trim }}"
           - --target-module
-          - github.com/jaeyeom/experimental
+          - github.com/chorong-sh/chorong
       register: gh_pr_review_version_check
       changed_when: false
       check_mode: false
@@ -87,7 +87,7 @@
         (gh_pr_review_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade gh-pr-review
-      command: go install github.com/jaeyeom/experimental/devtools/gh-nudge/cmd/gh-pr-review@{{ experimental_ref | default('main') }}
+      command: go install github.com/chorong-sh/chorong/gh-nudge/cmd/gh-pr-review@{{ chorong_ref | default('main') }}
       register: gh_pr_review_upgrade
       until: gh_pr_review_upgrade is succeeded
       retries: 3

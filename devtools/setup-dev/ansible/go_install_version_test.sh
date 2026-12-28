@@ -363,22 +363,22 @@ PIDS="$PIDS $!"
 PIDS="$PIDS $!"
 
 # Scenario 4b: experimental_ref still works for non-migrated experimental tools.
-if [ ! -e "${ANSIBLE_BIN_DIR}/slackwatch" ]; then
+if [ ! -e "${ANSIBLE_BIN_DIR}/healthsnap" ]; then
 	(
 		setup_case s4b
-		install_fake_bin slackwatch
+		install_fake_bin healthsnap
 		mkdir -p "${HOME}/.config/setup-dev"
 		printf 'experimental_ref: deadbeef1234\n' >"${HOME}/.config/setup-dev/vars.yml"
-		FAKE_MOD_PATH="github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch" \
+		FAKE_MOD_PATH="github.com/jaeyeom/experimental/devtools/healthsnap/cmd/healthsnap" \
 		FAKE_MOD_ROOT="github.com/jaeyeom/experimental" \
 		FAKE_INSTALLED_VER="v0.1.0" \
 		FAKE_INSTALLED_GO="go1.27.4" \
 		FAKE_TOOLCHAIN_GO="go1.27.4" \
 		FAKE_PINNED_VER="v0.1.1-0.20261125120000-deadbeef1234" \
-			run_pb "${SCRIPT_DIR}/slackwatch.yml"
-		grep -qxF 'INSTALL github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch@deadbeef1234' "$GO_LOG" || {
+			run_pb "${SCRIPT_DIR}/healthsnap.yml"
+		grep -qxF 'INSTALL github.com/jaeyeom/experimental/devtools/healthsnap/cmd/healthsnap@deadbeef1234' "$GO_LOG" || {
 			cat "$GO_LOG" >&2
-			fail "slackwatch.yml did not read experimental_ref from vars.yml"
+			fail "healthsnap.yml did not read experimental_ref from vars.yml"
 		}
 	) &
 	PIDS="$PIDS $!"

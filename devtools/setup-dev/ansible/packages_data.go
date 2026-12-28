@@ -169,9 +169,14 @@ const experimentalVersion = "main"
 // chorong_ref.
 const chorongVersion = "latest"
 
-// ghNudgeVersion is the version every migrated gh-nudge command installs. The
-// family shares one pkl/Config.pkl, and an older binary warns about
-// unknown fields.
+// chorongUnreleasedVersion is the default ref for tools that are on chorong's
+// main branch but not in a release yet, so "latest" cannot install them.
+// Switch them to chorongVersion once chorong v0.4.0 is released (#1318).
+const chorongUnreleasedVersion = "main"
+
+// ghNudgeVersion is the version every migrated gh-nudge command installs,
+// except gh-pr-review until chorong releases it. The family shares one
+// pkl/Config.pkl, and an older binary warns about unknown fields.
 const ghNudgeVersion = chorongVersion
 
 func experimentalGoTool(command string, pkgPath string, imports ...Import) PlatformSpecificTool {
@@ -180,6 +185,10 @@ func experimentalGoTool(command string, pkgPath string, imports ...Import) Platf
 
 func chorongGoTool(command string, pkgPath string, imports ...Import) PlatformSpecificTool {
 	return GoTool(command, chorongModule+"/"+pkgPath+"@"+chorongVersion, imports...)
+}
+
+func chorongUnreleasedGoTool(command string, pkgPath string, imports ...Import) PlatformSpecificTool {
+	return GoTool(command, chorongModule+"/"+pkgPath+"@"+chorongUnreleasedVersion, imports...)
 }
 
 func ghNudgeTool(name string) PlatformSpecificTool {
@@ -627,7 +636,7 @@ ln -sf {{ user_bin_directory }}/../lib/detekt/bin/detekt-cli {{ user_bin_directo
 	ghNudgeTool("gh-codeowners"),
 	ghNudgeTool("gh-merge"),
 	ghNudgeTool("gh-nudge"),
-	experimentalGoTool("gh-pr-review", "devtools/gh-nudge/cmd/gh-pr-review", Import{Playbook: "gh"}),
+	chorongUnreleasedGoTool("gh-pr-review", "gh-nudge/cmd/gh-pr-review", Import{Playbook: "gh"}),
 	GhExtension("gh-repox", "jaeyeom/gh-repox"),
 	ghNudgeTool("gh-slack"),
 	ghNudgeTool("gh-storage"),
@@ -1041,7 +1050,7 @@ curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix 
 		Imports: nil,
 	},
 	GoTool("shfmt", "mvdan.cc/sh/v3/cmd/shfmt@latest"),
-	experimentalGoTool("slackwatch", "devtools/slackwatch/cmd/slackwatch"),
+	chorongUnreleasedGoTool("slackwatch", "slackwatch/cmd/slackwatch"),
 	{
 		command: "sqlfluff",
 		platforms: map[PlatformName]InstallMethod{

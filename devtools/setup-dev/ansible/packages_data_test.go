@@ -104,26 +104,12 @@ func TestHashicorpAptRepoName(t *testing.T) {
 
 func TestGhNudgeCommandsAreInstalledTogether(t *testing.T) {
 	ansible := ansiblePlaybookDir(t)
-	entries, err := os.ReadDir(filepath.Join(ansible, "..", "..", "gh-nudge", "cmd"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var remainingCmds []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			remainingCmds = append(remainingCmds, entry.Name())
-		}
-	}
-	sort.Strings(remainingCmds)
-	if len(remainingCmds) == 0 {
-		t.Fatal("devtools/gh-nudge/cmd has no commands")
-	}
-
 	wantMigrated := []string{
 		"gh-approve",
 		"gh-codeowners",
 		"gh-merge",
 		"gh-nudge",
+		"gh-pr-review",
 		"gh-slack",
 		"gh-storage",
 		"gh-throttle",
@@ -133,28 +119,23 @@ func TestGhNudgeCommandsAreInstalledTogether(t *testing.T) {
 		chorongPrefix = "github.com/chorong-sh/chorong/gh-nudge/cmd/"
 		expPrefix     = "github.com/jaeyeom/experimental/devtools/gh-nudge/cmd/"
 	)
-	chorongVersionSeen := ""
-	var gotMigrated, gotRemaining []string
+	var gotMigrated []string
 	for _, tool := range platformSpecificTools {
 		method, ok := tool.platforms[PlatformAll].(GoInstallMethod)
 		if !ok {
 			continue
 		}
-		var rest, expectedVer string
-		isMigrated := false
-		switch {
-		case strings.HasPrefix(method.PkgPath, chorongPrefix):
-			rest = strings.TrimPrefix(method.PkgPath, chorongPrefix)
-			expectedVer = chorongVersion
-			isMigrated = true
-		case strings.HasPrefix(method.PkgPath, expPrefix):
-			rest = strings.TrimPrefix(method.PkgPath, expPrefix)
-			expectedVer = experimentalVersion
-			if tool.command != "gh-pr-review" {
-				t.Errorf("%s should have migrated to chorong, still uses %q", tool.command, method.PkgPath)
-			}
-		default:
+		if strings.HasPrefix(method.PkgPath, expPrefix) {
+			t.Errorf("%s should have migrated to chorong, still uses %q", tool.command, method.PkgPath)
 			continue
+		}
+		rest, isMigrated := strings.CutPrefix(method.PkgPath, chorongPrefix)
+		if !isMigrated {
+			continue
+		}
+		expectedVer := ghNudgeVersion
+		if tool.command == "gh-pr-review" {
+			expectedVer = chorongUnreleasedVersion
 		}
 		name, ver, ok := strings.Cut(rest, "@")
 		if !ok || name != tool.command {
@@ -164,16 +145,7 @@ func TestGhNudgeCommandsAreInstalledTogether(t *testing.T) {
 		if ver != expectedVer {
 			t.Errorf("%s installs @%s, want @%s", name, ver, expectedVer)
 		}
-		if isMigrated {
-			if chorongVersionSeen == "" {
-				chorongVersionSeen = ver
-			} else if ver != chorongVersionSeen {
-				t.Errorf("%s installs @%s, want @%s like the rest of the migrated chorong gh-nudge family", name, ver, chorongVersionSeen)
-			}
-			gotMigrated = append(gotMigrated, name)
-		} else {
-			gotRemaining = append(gotRemaining, name)
-		}
+		gotMigrated = append(gotMigrated, name)
 		hasGH := false
 		for _, imp := range tool.GetAllImports() {
 			if imp.Playbook == "gh" {
@@ -188,16 +160,12 @@ func TestGhNudgeCommandsAreInstalledTogether(t *testing.T) {
 	if !reflect.DeepEqual(gotMigrated, wantMigrated) {
 		t.Errorf("migrated gh-nudge commands = %v, want %v", gotMigrated, wantMigrated)
 	}
-	sort.Strings(gotRemaining)
-	if !reflect.DeepEqual(gotRemaining, remainingCmds) {
-		t.Errorf("remaining gh-nudge commands = %v, cmd directories = %v", gotRemaining, remainingCmds)
-	}
 
 	chorong, err := os.ReadFile(filepath.Join(ansible, "setup-chorong.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range append(append([]string(nil), wantMigrated...), remainingCmds...) {
+	for _, name := range wantMigrated {
 		line := "import_playbook: " + name + ".yml"
 		if !strings.Contains(string(chorong), line) {
 			t.Errorf("setup-chorong.yml missing %q", line)
@@ -851,7 +819,7 @@ func TestSlackwatchGoTool(t *testing.T) {
 	if !ok {
 		t.Fatalf("slackwatch PlatformAll method = %T, want GoInstallMethod", tool.platforms[PlatformAll])
 	}
-	wantPath := "github.com/jaeyeom/experimental/devtools/slackwatch/cmd/slackwatch@main"
+	wantPath := "github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@main"
 	if method.PkgPath != wantPath {
 		t.Errorf("slackwatch PkgPath = %q, want %q", method.PkgPath, wantPath)
 	}
@@ -1017,11 +985,13 @@ func TestMigratedAndExperimentalToolSources(t *testing.T) {
 		"gh-codeowners",
 		"gh-merge",
 		"gh-nudge",
+		"gh-pr-review",
 		"gh-slack",
 		"gh-storage",
 		"gh-throttle",
 		"prsync",
 		"quotapace",
+		"slackwatch",
 	}
 	for _, cmd := range chorongTools {
 		tool := findPlatformSpecificTool(t, cmd)
@@ -1036,12 +1006,10 @@ func TestMigratedAndExperimentalToolSources(t *testing.T) {
 
 	expTools := []string{
 		"diskreclaim",
-		"gh-pr-review",
 		"healthsnap",
 		"org-lint",
 		"repo-sync",
 		"review-and-push-loop",
-		"slackwatch",
 	}
 	for _, cmd := range expTools {
 		tool := findPlatformSpecificTool(t, cmd)
