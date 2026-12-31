@@ -23,6 +23,7 @@ go_library(
         "state.go",
         "types.go",
     ],
+    embedsrcs = ["//devtools/healthsnap/pkl:Config.pkl"],
     importpath = "github.com/jaeyeom/experimental/devtools/healthsnap",
     visibility = ["//visibility:public"],
     deps = [

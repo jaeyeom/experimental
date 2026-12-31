@@ -33,6 +33,20 @@ Configuration lives at ~$XDG_CONFIG_HOME/healthsnap/config.pkl~ (default
 =~/Library/Application Support/healthsnap/config.pkl= on macOS), or at
 =--config PATH=.
 
+Start a config by amending the schema built into the binary:
+
+#+BEGIN_SRC pkl
+amends "healthsnap:/Config.pkl"
+
+keepSnapshots = 48
+#+END_SRC
+
+This schema always matches the installed ~healthsnap~. There is no path to
+update after an upgrade, and no file for a cache cleanup to delete. Only ~healthsnap~ understands
+=healthsnap:= URIs: the ~pkl~ command and editor plugins cannot resolve them.
+Amending a copy of the schema by path or =file://= URI also works, as long as
+that file exists.
+
 The schema is [[file:pkl/Config.pkl][pkl/Config.pkl]] and a complete example is
 [[file:pkl/example.config.pkl][pkl/example.config.pkl]].
 

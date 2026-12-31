@@ -15,6 +15,7 @@ go_library(
         "state.go",
         "watch.go",
     ],
+    embedsrcs = ["//devtools/secretwatch/pkl:Config.pkl"],
     importpath = "github.com/jaeyeom/experimental/devtools/secretwatch",
     visibility = ["//visibility:public"],
     deps = [

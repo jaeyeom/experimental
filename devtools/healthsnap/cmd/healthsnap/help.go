@@ -49,6 +49,7 @@ func writeUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Config: --config PATH, else $XDG_CONFIG_HOME/healthsnap/config.pkl")
 	fmt.Fprintln(w, "(~/.config on Linux, ~/Library/Application Support on macOS).")
+	fmt.Fprintln(w, `Start it with: amends "healthsnap:/Config.pkl"`)
 	fmt.Fprintln(w, "README: https://github.com/jaeyeom/experimental/tree/main/devtools/healthsnap")
 }
 

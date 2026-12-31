@@ -2,6 +2,7 @@ package healthsnap
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,13 @@ import (
 
 	"github.com/apple/pkl-go/pkl"
 )
+
+// schemaScheme is the URI scheme that serves the embedded schema, so a config
+// can start with: amends "healthsnap:/Config.pkl".
+const schemaScheme = "healthsnap"
+
+//go:embed pkl/Config.pkl
+var schemaFiles embed.FS
 
 const (
 	// DefaultKeepSnapshots is the number of historical snapshots retained by default.
@@ -137,9 +145,14 @@ func LoadConfig(ctx context.Context, cfgPath string, optional bool) (Config, err
 		}
 		return Config{}, fmt.Errorf("stat config %s: %w", cfgPath, err)
 	}
+	schema, err := fs.Sub(schemaFiles, "pkl")
+	if err != nil {
+		return Config{}, fmt.Errorf("open embedded schema: %w", err)
+	}
 	evaluator, err := pkl.NewEvaluator(
 		ctx,
 		pkl.PreconfiguredOptions,
+		pkl.WithFs(schema, schemaScheme),
 		func(opts *pkl.EvaluatorOptions) {
 			opts.OutputFormat = "json"
 		},

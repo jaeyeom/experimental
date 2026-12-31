@@ -140,3 +140,51 @@ rules {
 		t.Fatal("expected duplicate rule name error")
 	}
 }
+
+func TestLoadConfigAmendsSchema(t *testing.T) {
+	schema, err := os.ReadFile(filepath.Join(filepath.Dir(exampleConfigPkl(t)), "Config.pkl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A path shaped like the Go module cache, which existing configs amend.
+	cached := filepath.Join(t.TempDir(), "experimental@v0.3.0", "Config.pkl")
+	if err := os.MkdirAll(filepath.Dir(cached), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cached, schema, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No schema may be found through the module cache.
+	t.Setenv("GOMODCACHE", t.TempDir())
+
+	for _, tt := range []struct {
+		name, uri string
+	}{
+		{"embedded", "secretwatch:/Config.pkl"},
+		{"file", "file://" + filepath.ToSlash(cached)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			load := func(body string) (Config, error) {
+				cfgPath := filepath.Join(t.TempDir(), "config.pkl")
+				if err := os.WriteFile(cfgPath, []byte("amends \""+tt.uri+"\"\n"+body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return LoadConfig(context.Background(), cfgPath, false)
+			}
+			cfg, err := load(`notify { "echo"; "{rule}" }
+allowlist {
+  units { "test.service" }
+}
+`)
+			if err != nil {
+				t.Fatalf("LoadConfig = %v", err)
+			}
+			if len(cfg.Notify) != 2 || len(cfg.Allowlist.Units) != 1 {
+				t.Errorf("unexpected config: %+v", cfg)
+			}
+			if _, err := load(`notifyy { "echo" }`); err == nil {
+				t.Error("a property missing from the schema was accepted")
+			}
+		})
+	}
+}

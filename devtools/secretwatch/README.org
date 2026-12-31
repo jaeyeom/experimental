@@ -44,6 +44,20 @@ Configuration is optional. When present, it lives at
 =~/.config/secretwatch/config.pkl= on Linux,
 =~/Library/Application Support/secretwatch/config.pkl= on macOS).
 
+Start a config by amending the schema built into the binary:
+
+#+BEGIN_SRC pkl
+amends "secretwatch:/Config.pkl"
+
+notify { "notify-send"; "secretwatch: {rule}" }
+#+END_SRC
+
+This schema always matches the installed ~secretwatch~. There is no path to
+update after an upgrade, and no file for a cache cleanup to delete. Only ~secretwatch~ understands
+=secretwatch:= URIs: the ~pkl~ command and editor plugins cannot resolve them.
+Amending a copy of the schema by path or =file://= URI also works, as long as
+that file exists.
+
 The schema is [[file:pkl/Config.pkl][pkl/Config.pkl]] and a fictional example is
 [[file:pkl/example.config.pkl][pkl/example.config.pkl]]:
 

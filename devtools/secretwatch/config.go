@@ -2,6 +2,7 @@ package secretwatch
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,13 @@ import (
 
 	"github.com/apple/pkl-go/pkl"
 )
+
+// schemaScheme is the URI scheme that serves the embedded schema, so a config
+// can start with: amends "secretwatch:/Config.pkl".
+const schemaScheme = "secretwatch"
+
+//go:embed pkl/Config.pkl
+var schemaFiles embed.FS
 
 // Config is the validated secretwatch configuration.
 type Config struct {
@@ -68,9 +76,14 @@ func LoadConfig(ctx context.Context, cfgPath string, optional bool) (Config, err
 		}
 		return Config{}, fmt.Errorf("stat config %s: %w", cfgPath, err)
 	}
+	schema, err := fs.Sub(schemaFiles, "pkl")
+	if err != nil {
+		return Config{}, fmt.Errorf("open embedded schema: %w", err)
+	}
 	evaluator, err := pkl.NewEvaluator(
 		ctx,
 		pkl.PreconfiguredOptions,
+		pkl.WithFs(schema, schemaScheme),
 		func(opts *pkl.EvaluatorOptions) {
 			opts.OutputFormat = "json"
 		},
