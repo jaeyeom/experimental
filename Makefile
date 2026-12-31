@@ -19,7 +19,7 @@ BAZEL_TEST_ENV := --test_env=PATH=$(BAZEL_TEST_PATH)
 # Phased targets for make -j safe parallel execution.
 # Each $(MAKE) line runs its targets in parallel; lines run sequentially.
 all:
-	$(MAKE) generate-ansible generate-pkl
+	$(MAKE) generate-ansible
 	$(MAKE) format
 	$(MAKE) fix
 	$(MAKE) test
@@ -57,8 +57,6 @@ INSTALL_CMDS := \
 	./devtools/agent-pool/cmd/agent-poold \
 	./devtools/devcheck/cmd/devcheck \
 	./devtools/fork-keeper/cmd/fork-keeper \
-	./devtools/gh-nudge/cmd/gh-pr-review \
-	./devtools/gh-outbox/cmd/gh-outbox \
 	./devtools/healthsnap/cmd/healthsnap \
 	./devtools/linters/cmd/agents-md-size \
 	./devtools/linters/cmd/migration-immutability \
@@ -68,8 +66,7 @@ INSTALL_CMDS := \
 	./devtools/memstore/cmd/memstore \
 	./devtools/rename-jira-keys/cmd/rename-jira-keys \
 	./devtools/reviewpush/cmd/review-and-push-loop \
-	./devtools/secretwatch/cmd/secretwatch \
-	./devtools/slackwatch/cmd/slackwatch
+	./devtools/secretwatch/cmd/secretwatch
 
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo "dev")
 VERSION_LDFLAGS := -ldflags "-X github.com/chorong-sh/chorong/pkg/version.Version=$(VERSION)"
@@ -113,13 +110,10 @@ check-spacemacs:
 	$(MAKE) -C spacemacs check
 
 # Code generation targets
-.PHONY: generate-ansible generate-pkl
+.PHONY: generate-ansible
 
 generate-ansible:
 	$(MAKE) -C devtools/setup-dev/ansible
-
-generate-pkl:
-	$(MAKE) -C devtools/gh-nudge generate-pkl
 
 # Coverage targets
 .PHONY: coverage coverage-report coverage-html clean-coverage

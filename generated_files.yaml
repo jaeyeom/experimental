@@ -7,11 +7,6 @@
 # (made by `make generate-ansible`) share one directory with handwritten
 # ones, and no glob separates them.
 
-- pattern: devtools/gh-nudge/internal/config/pkl/*.pkl.go
-  comment: Go structs generated from devtools/gh-nudge/pkl/Config.pkl.
-  run:
-    - [make, -C, devtools/gh-nudge, generate-pkl]
-
 - pattern: /MODULE.bazel.lock
   comment: Bazel module resolution of MODULE.bazel.
   run:

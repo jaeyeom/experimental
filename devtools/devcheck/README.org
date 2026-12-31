@@ -73,22 +73,22 @@ on this repository:
 #+BEGIN_EXAMPLE
 repo: experimental (git: main, monorepo)
 guides: .claude/CLAUDE.md, AGENTS.md, CLAUDE.md, devtools/AGENTS.md, devtools/CLAUDE.md, devtools/setup-dev/ansible/AGENTS.md, devtools/setup-dev/ansible/CLAUDE.md, docsync.yml, +3 more
-build: bazel (primary), make, make@codelab/csharp, make@codelab/proto, make@devtools/gh-nudge, make@devtools/repo-sync, +3 more
+build: bazel (primary), make, make@codelab/csharp, make@codelab/proto, make@devtools/repo-sync, make@devtools/setup-dev/ansible, +2 more
 stacks:
-  .: go 1.26.0 (782 files), python >=3.11 (26 files), shell (65 files) | pm: uv | deps: bubbletea, cobra, mypy, pytest, sqlite | cfg: go.mod, mypy, pyproject.toml, ruff, shellcheck
+  .: go 1.26.0 (585 files), python >=3.11 (26 files), shell (62 files) | pm: uv | deps: bubbletea, cobra, mypy, pytest, sqlite | cfg: go.mod, mypy, pyproject.toml, ruff, shellcheck
   codelab/proto: protobuf (2 files) | cfg: buf.gen.yaml, buf.yaml
   devtools/linters/pylinters: python >=3.11 (44 files) | pm: uv | cfg: pyproject.toml, pytest
   devtools/linters/unnecessaryinterfaceassertion/testdata: go 1.21 (3 files) | cfg: go.mod
   my-ts-project: typescript ^5.4.5 (4 files) | pm: npm | cfg: package.json, typescript
-infra: ansible:devtools/setup-dev/ansible, pkl:., pkl:devtools/gh-nudge/pkl, pkl:devtools/healthsnap/pkl, pkl:devtools/secretwatch/pkl
+infra: ansible:devtools/setup-dev/ansible, pkl:., pkl:devtools/healthsnap/pkl, pkl:devtools/secretwatch/pkl
 configs: buf=codelab/proto/buf.yaml, buf.gen=codelab/proto/buf.gen.yaml, ruff=devtools/linters/pylinters/pyproject.toml, shellcheck=.shellcheckrc, typescript=my-ts-project/tsconfig.json
 tasks:
   check: make check, make check (@devtools/setup-dev/ansible), make check (@spacemacs), make check-ansible-syntax (@devtools/setup-dev/ansible), make check-format, +1 more
-  format: bazel run //:format, make format, make format (@devtools/gh-nudge), make format (@devtools/repo-sync), make format (@my-ts-project), +4 more
-  lint: make lint, make lint (@devtools/gh-nudge), make lint (@devtools/repo-sync), make lint (@my-ts-project), npm run lint (@my-ts-project)
-  test: bazel test //..., make test, make test (@devtools/gh-nudge), make test (@devtools/repo-sync), make test (@my-ts-project), +2 more
+  format: bazel run //:format, make format, make format (@devtools/repo-sync), make format (@my-ts-project), make format-check (@my-ts-project), +3 more
+  lint: make lint, make lint (@devtools/repo-sync), make lint (@my-ts-project), npm run lint (@my-ts-project)
+  test: bazel test //..., make test, make test (@devtools/repo-sync), make test (@my-ts-project), make test-rbe, +1 more
   build: bazel build //..., make build (@devtools/repo-sync)
-  generate: make generate (@codelab/proto), make generate (@devtools/setup-dev/ansible), make generate-ansible, make generate-ansible (@devtools/setup-dev/ansible), make generate-pkl, +1 more
+  generate: make generate (@codelab/proto), make generate (@devtools/setup-dev/ansible), make generate-ansible, make generate-ansible (@devtools/setup-dev/ansible)
 ci:
   Bazel Tests / Run Bazel Tests with Coverage: bazel test //...; bazel coverage --combined_report=lcov //...; bazel test //...:all
   Emacs Init Test / check: make check-spacemacs

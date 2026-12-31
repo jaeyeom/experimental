@@ -68,7 +68,6 @@ go_test(
         "README.org",
         "emacs_app_link.sh",
         "//devtools:commands",
-        "//devtools/gh-nudge/cmd:commands",
         "//devtools/setup-dev:README.org",
         "//devtools/setup-dev/ansible/docs:hub-setup.org",
     ],

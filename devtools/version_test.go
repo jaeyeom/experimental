@@ -40,8 +40,6 @@ var commandVersionSpecs = map[string]versionSpec{
 	"diskreclaim":                            {mode: modeVersionJSON},
 	"diskwatch":                              {mode: modeVersionJSON},
 	"fork-keeper":                            {mode: modeVersionJSON},
-	"gh-outbox":                              {mode: modeVersionJSON},
-	"gh-pr-review":                           {mode: modeVersionJSON},
 	"healthsnap":                             {mode: modeVersionJSON},
 	"install-check":                          {mode: modeVersionJSON},
 	"memstore":                               {mode: modeVersionJSON},
@@ -54,7 +52,6 @@ var commandVersionSpecs = map[string]versionSpec{
 	"repo-sync":                              {mode: modeVersionJSON},
 	"review-and-push-loop":                   {mode: modeVersionJSON},
 	"secretwatch":                            {mode: modeVersionJSON},
-	"slackwatch":                             {mode: modeVersionJSON},
 	"unnecessary-interface-assertion-linter": {mode: modeVersionFlag},
 }
 

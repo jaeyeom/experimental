@@ -163,20 +163,14 @@ func tflintReleaseInstall(goos string) ShellInstallMethod {
 // last release tag; playbooks also allow overriding via experimental_ref.
 const experimentalVersion = "main"
 
-// chorongVersion is the default ref used for Wave 1 tools graduated to
+// chorongVersion is the default ref used for tools graduated to
 // github.com/chorong-sh/chorong. Using "latest" resolves to the latest
-// published release tag (v0.1.1+); playbooks also allow overriding via
+// published release tag (v0.4.0+); playbooks also allow overriding via
 // chorong_ref.
 const chorongVersion = "latest"
 
-// chorongUnreleasedVersion is the default ref for tools that are on chorong's
-// main branch but not in a release yet, so "latest" cannot install them.
-// Switch them to chorongVersion once chorong v0.4.0 is released (#1318).
-const chorongUnreleasedVersion = "main"
-
-// ghNudgeVersion is the version every migrated gh-nudge command installs,
-// except gh-pr-review until chorong releases it. The family shares one
-// pkl/Config.pkl, and an older binary warns about unknown fields.
+// ghNudgeVersion is the version every gh-nudge command installs. The family
+// shares one pkl/Config.pkl, and an older binary warns about unknown fields.
 const ghNudgeVersion = chorongVersion
 
 func experimentalGoTool(command string, pkgPath string, imports ...Import) PlatformSpecificTool {
@@ -185,10 +179,6 @@ func experimentalGoTool(command string, pkgPath string, imports ...Import) Platf
 
 func chorongGoTool(command string, pkgPath string, imports ...Import) PlatformSpecificTool {
 	return GoTool(command, chorongModule+"/"+pkgPath+"@"+chorongVersion, imports...)
-}
-
-func chorongUnreleasedGoTool(command string, pkgPath string, imports ...Import) PlatformSpecificTool {
-	return GoTool(command, chorongModule+"/"+pkgPath+"@"+chorongUnreleasedVersion, imports...)
 }
 
 func ghNudgeTool(name string) PlatformSpecificTool {
@@ -636,7 +626,7 @@ ln -sf {{ user_bin_directory }}/../lib/detekt/bin/detekt-cli {{ user_bin_directo
 	ghNudgeTool("gh-codeowners"),
 	ghNudgeTool("gh-merge"),
 	ghNudgeTool("gh-nudge"),
-	chorongUnreleasedGoTool("gh-pr-review", "gh-nudge/cmd/gh-pr-review", Import{Playbook: "gh"}),
+	ghNudgeTool("gh-pr-review"),
 	GhExtension("gh-repox", "jaeyeom/gh-repox"),
 	ghNudgeTool("gh-slack"),
 	ghNudgeTool("gh-storage"),
@@ -1050,7 +1040,7 @@ curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix 
 		Imports: nil,
 	},
 	GoTool("shfmt", "mvdan.cc/sh/v3/cmd/shfmt@latest"),
-	chorongUnreleasedGoTool("slackwatch", "slackwatch/cmd/slackwatch"),
+	chorongGoTool("slackwatch", "slackwatch/cmd/slackwatch"),
 	{
 		command: "sqlfluff",
 		platforms: map[PlatformName]InstallMethod{

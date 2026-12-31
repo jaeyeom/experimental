@@ -35,7 +35,7 @@
             slackwatch_module_path: "{{ slackwatch_installed.stdout.split()[1] }}"
             slackwatch_module_version: "{{ slackwatch_installed.stdout.split()[2] }}"
         - name: Determine the latest slackwatch version
-          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('main') }}"
+          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('latest') }}"
           register: slackwatch_latest
           ignore_errors: yes
           changed_when: False
@@ -86,7 +86,7 @@
         (slackwatch_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade slackwatch
-      command: go install github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@{{ chorong_ref | default('main') }}
+      command: go install github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@{{ chorong_ref | default('latest') }}
       register: slackwatch_upgrade
       until: slackwatch_upgrade is succeeded
       retries: 3

@@ -786,7 +786,7 @@ func TestSlackwatchSkillInstall(t *testing.T) {
 	}
 
 	slackwatch := read("slackwatch.yml")
-	if !strings.Contains(slackwatch, "command: go install github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@{{ chorong_ref | default('main') }}") {
+	if !strings.Contains(slackwatch, "command: go install github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@{{ chorong_ref | default('latest') }}") {
 		t.Error("slackwatch.yml missing go install of slackwatch/cmd/slackwatch with chorong_ref")
 	}
 
@@ -1073,13 +1073,8 @@ func TestNoExperimentalModuleUsesLatest(t *testing.T) {
 			}
 		}
 		if strings.Contains(text, "go install "+chorongMod) {
-			ref := chorongVersion
-			switch entry.Name() {
-			case "gh-pr-review.yml", "slackwatch.yml":
-				ref = chorongUnreleasedVersion
-			}
 			for _, want := range []string{
-				"{{ chorong_ref | default('" + ref + "') }}",
+				"{{ chorong_ref | default('" + chorongVersion + "') }}",
 				"go_version_compare.py",
 			} {
 				if !strings.Contains(text, want) {
@@ -1322,7 +1317,6 @@ var devtoolsCommandSkipReasons = map[string]string{
 	"contacts":                               "standalone personal contact store CLI installed via make install, not yet managed by setup-dev",
 	"devcheck":                               "standalone repo check runner CLI installed via make install, not yet managed by setup-dev",
 	"fork-keeper":                            "run on designated fork-keeper host (scheduled by setup-fork-keeper.yml), installed via make install",
-	"gh-outbox":                              "standalone GitHub comment approval gate CLI installed via make install, not yet managed by setup-dev",
 	"install-check":                          "standalone issue-watch cron CLI installed via make install, not yet managed by setup-dev",
 	"memstore":                               "standalone personal memory store CLI installed via make install, not yet managed by setup-dev",
 	"migration-immutability":                 "repo-internal CI linter run via Bazel, not installed system-wide",

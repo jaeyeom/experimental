@@ -78,8 +78,6 @@ rules:
       - path: README.org
         section: "** Bazel"
         why: "rules_pkl / pkl-go pin for configuration codegen"
-      - path: devtools/gh-nudge/README.org
-        why: "pkl-gen-go resolved through repo-root PklProject"
 
   - match:
       - "scripts/strip_pr_html_comments.py"
@@ -282,16 +280,6 @@ rules:
       - path: devtools/fork-keeper/README.md
         why: "tool overview and installation entry point"
 
-  - match: ["devtools/gh-nudge/**"]
-    docs:
-      - path: devtools/gh-nudge/README.org
-        why: "tool overview and installation entry point"
-
-  - match: ["devtools/gh-outbox/**"]
-    docs:
-      - path: devtools/gh-outbox/README.org
-        why: "tool overview and installation entry point"
-
   - match: ["devtools/linters/**"]
     docs:
       - path: devtools/linters/README.org
@@ -301,14 +289,6 @@ rules:
     docs:
       - path: devtools/magit/README.org
         why: "tool overview and installation entry point"
-
-  - match: ["devtools/pkg/outbox/**"]
-    docs:
-      - path: devtools/pkg/outbox/README.md
-        why: "shared confirm-before-doing gate, interfaces, and script/CLI usage"
-      - path: devtools/pkg/README.md
-        section: "## Packages"
-        why: "package summary"
 
   - match: ["devtools/pkg/**"]
     docs:
@@ -340,10 +320,6 @@ rules:
       - path: devtools/setup-dev/README.org
         why: "tool overview and installation entry point"
 
-  - match: ["devtools/slackwatch/**"]
-    docs:
-      - path: devtools/slackwatch/README.org
-        why: "tool overview and installation entry point"
   # --- devtools catalog summaries (any source change in the package) ---
   - match: ["devtools/devcheck/**/*.go"]
     docs:
@@ -374,11 +350,6 @@ rules:
     docs:
       - path: devtools/README.org
         section: "*** reviewpush"
-        why: "package summary"
-  - match: ["devtools/gh-nudge/**/*.go"]
-    docs:
-      - path: devtools/README.org
-        section: "* Tools"
         why: "package summary"
   - match: ["devtools/repo-sync/**/*.go"]
     docs:
@@ -478,58 +449,6 @@ rules:
       - path: devtools/magit/README.org
         section: "* Behavior"
         why: "emacsclient, perspective reuse, canonical-path matching"
-
-  # --- gh-nudge (remaining: gh-pr-review) ---
-  - match: ["devtools/gh-nudge/cmd/gh-pr-review/**"]
-    docs:
-      - path: devtools/gh-nudge/pr-review.org
-        section: "*** Command Reference"
-        why: "capture/comment/submit/list/delete/next/resolve"
-      - path: devtools/gh-nudge/cmd/gh-pr-review/README.md
-        section: "## Core Commands"
-        why: "quick-start command list"
-
-  - match: ["devtools/gh-nudge/internal/prreview/**", "devtools/gh-nudge/internal/models/**"]
-    docs:
-      - path: devtools/gh-nudge/pr-review.org
-        section: "** Architecture"
-        why: "storage structure and comment/diff JSON"
-
-  - match: ["devtools/gh-nudge/internal/git/**"]
-    docs:
-      - path: devtools/gh-nudge/pr-review.org
-        section: "** Features"
-        why: "local branch diffs, hunk capture, auto line adjustment"
-
-  - match: ["devtools/gh-nudge/internal/github/**"]
-    docs:
-      - path: devtools/gh-nudge/README.org
-        why: "shared gh CLI client"
-      - path: devtools/gh-nudge/pr-review.org
-        why: "PR files API / review submit via gh"
-
-  - match: ["devtools/gh-nudge/internal/argparser/**"]
-    docs:
-      - path: devtools/gh-nudge/pr-review.org
-        section: "*** Command Reference"
-        why: "Unix flag parser used by gh-pr-review"
-
-  - match: ["devtools/gh-nudge/internal/storage/**"]
-    docs:
-      - path: devtools/gh-nudge/pr-review.org
-        section: "*** Storage Structure"
-        why: "~/.config/gh-nudge/storage layout"
-
-  - match:
-      - "devtools/gh-nudge/internal/config/**"
-      - "devtools/gh-nudge/pkl/**"
-      - "devtools/gh-nudge/Makefile"
-    docs:
-      - path: devtools/gh-nudge/README.org
-        why: "pkl Config.pkl and generate-pkl"
-      - path: devtools/gh-nudge/pr-review.org
-        section: "** Architecture"
-        why: "gh-pr-review configuration"
 
   # --- repo-sync ---
   - match:

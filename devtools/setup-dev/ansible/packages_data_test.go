@@ -133,17 +133,13 @@ func TestGhNudgeCommandsAreInstalledTogether(t *testing.T) {
 		if !isMigrated {
 			continue
 		}
-		expectedVer := ghNudgeVersion
-		if tool.command == "gh-pr-review" {
-			expectedVer = chorongUnreleasedVersion
-		}
 		name, ver, ok := strings.Cut(rest, "@")
 		if !ok || name != tool.command {
 			t.Errorf("gh-nudge path %q does not install %q", method.PkgPath, tool.command)
 			continue
 		}
-		if ver != expectedVer {
-			t.Errorf("%s installs @%s, want @%s", name, ver, expectedVer)
+		if ver != ghNudgeVersion {
+			t.Errorf("%s installs @%s, want @%s", name, ver, ghNudgeVersion)
 		}
 		gotMigrated = append(gotMigrated, name)
 		hasGH := false
@@ -819,7 +815,7 @@ func TestSlackwatchGoTool(t *testing.T) {
 	if !ok {
 		t.Fatalf("slackwatch PlatformAll method = %T, want GoInstallMethod", tool.platforms[PlatformAll])
 	}
-	wantPath := "github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@main"
+	wantPath := "github.com/chorong-sh/chorong/slackwatch/cmd/slackwatch@" + chorongVersion
 	if method.PkgPath != wantPath {
 		t.Errorf("slackwatch PkgPath = %q, want %q", method.PkgPath, wantPath)
 	}

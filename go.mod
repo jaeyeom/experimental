@@ -15,7 +15,6 @@ require (
 	github.com/jaeyeom/go-cmdexec v0.3.1
 	github.com/mattn/go-sqlite3 v1.14.19
 	github.com/pelletier/go-toml/v2 v2.4.3
-	github.com/slack-go/slack v0.23.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.18.2
 	golang.org/x/sys v0.50.0
@@ -92,7 +91,6 @@ require (
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/hashicorp/hcl v1.0.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jaeyeom/godernize v0.1.1 // indirect

@@ -36,7 +36,7 @@
             gh_pr_review_module_path: "{{ gh_pr_review_installed.stdout.split()[1] }}"
             gh_pr_review_module_version: "{{ gh_pr_review_installed.stdout.split()[2] }}"
         - name: Determine the latest gh-pr-review version
-          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('main') }}"
+          command: go list -m -f "{{ '{{' }}.Version {{ '}}' }}" "github.com/chorong-sh/chorong@{{ chorong_ref | default('latest') }}"
           register: gh_pr_review_latest
           ignore_errors: yes
           changed_when: False
@@ -87,7 +87,7 @@
         (gh_pr_review_version_check.stdout | from_json).action in ['skip_older', 'skip_unresolved']
 
     - name: Upgrade gh-pr-review
-      command: go install github.com/chorong-sh/chorong/gh-nudge/cmd/gh-pr-review@{{ chorong_ref | default('main') }}
+      command: go install github.com/chorong-sh/chorong/gh-nudge/cmd/gh-pr-review@{{ chorong_ref | default('latest') }}
       register: gh_pr_review_upgrade
       until: gh_pr_review_upgrade is succeeded
       retries: 3

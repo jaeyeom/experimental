@@ -5,10 +5,10 @@
 
 Small command-line tools I use day to day, mostly in Go. They fall
 into three groups: code-quality helpers you can use in any repo
-(devcheck, linters), GitHub and Jira helpers (gh-pr-review, gh-outbox,
-rename-jira-keys, reviewpush), and experimental companions to the
+(devcheck, linters), Git and Jira helpers
+(rename-jira-keys, reviewpush), and experimental companions to the
 [[https://github.com/chorong-sh/chorong][chorong]] stack for running coding agents side by side in
-[[https://herdr.dev/][herdr]] terminal panes (agent-pool, install-check, slackwatch).
+[[https://herdr.dev/][herdr]] terminal panes (agent-pool, install-check).
 Each tool has its own README. Start with the one-line summaries below.
 
 * Quick Navigation
@@ -45,8 +45,6 @@ Each tool has its own README. Start with the one-line summaries below.
 | diskreclaim      | Reclaim safe rebuildable caches above a floor; growth alarm    | experimental | go install ./devtools/diskreclaim/cmd/diskreclaim  | [[file:diskreclaim/README.org][README]]      |
 | diskwatch        | Warn when a filesystem is low, without deleting files          | experimental | go install ./devtools/diskwatch/cmd/diskwatch      | [[file:diskwatch/README.org][README]]        |
 | fork-keeper      | Rebase a personal fork on upstream and open a review           | experimental | make install                                       | [[file:fork-keeper/README.md][README]]       |
-| gh-nudge         | Draft and submit PR line reviews (~gh-pr-review~ stays here)   | active       | make install                                       | [[file:gh-nudge/README.org][README]]         |
-| gh-outbox        | Post agent-drafted PR comments only after decide approval      | experimental | make install                                       | [[file:gh-outbox/README.org][README]]        |
 | healthsnap       | Config-driven health checks, snapshots, and change alerts      | experimental | make install                                       | [[file:healthsnap/README.org][README]]       |
 | install-check    | Message an agent when watched issues land on main              | experimental | go install ./devtools/installcheck/cmd/install-check | [[file:installcheck/README.org][README]]     |
 | linters          | Org lint, unused interface checks, and package-level vars      | experimental | make install                                       | [[file:linters/README.org][README]]          |
@@ -57,11 +55,10 @@ Each tool has its own README. Start with the one-line summaries below.
 | reviewpush       | Have Codex review local commits, then push them                | experimental | make install                                       | [[file:reviewpush/README.md][README]]        |
 | secretwatch      | Watch the systemd journal for leaked secrets safely            | experimental | make install                                       | [[file:secretwatch/README.org][README]]       |
 | setup-dev        | Ansible playbooks that install a development environment       | active       | ./ensure.sh all                                    | [[file:setup-dev/README.org][README]]        |
-| slackwatch       | Deliver Slack replies; post only decide-approved drafts        | experimental | go install ./devtools/slackwatch/cmd/slackwatch    | [[file:slackwatch/README.org][README]]       |
 
 =make install=, from the repository root, installs every package named
 by =INSTALL_CMDS= in the root Makefile. That list is the source of
-truth, including =gh-pr-review= and the three linter commands (=org-lint=,
+truth, including the three linter commands (=org-lint=,
 =pkgvar=, and =unnecessary-interface-assertion-linter=). =./ensure.sh=
 is =devtools/setup-dev/ansible/ensure.sh=.
 
@@ -70,7 +67,7 @@ is =devtools/setup-dev/ansible/ensure.sh=.
 :CUSTOM_ID: graduated-tools
 :END:
 
-Wave 1 and migrated Wave 2 tools and shared libraries have graduated from this repository to
+These tools and shared libraries have graduated from this repository to
 [[https://github.com/chorong-sh/chorong][chorong-sh/chorong]] (Homebrew formulas in
 [[https://github.com/chorong-sh/homebrew-tap][chorong-sh/homebrew-tap]], installed by [[file:setup-dev/README.org][setup-dev]]):
 
@@ -80,10 +77,12 @@ Wave 1 and migrated Wave 2 tools and shared libraries have graduated from this r
 - =factory= — issue mirroring and herdr agent launcher
 - =genfiles= — generated-file manifest checker
 - =gh-ask= — pull-request range question runner
+- =gh-nudge= CLIs (=gh-nudge=, =gh-slack=, =gh-approve=, =gh-merge=, =gh-codeowners=, =gh-throttle=, =gh-storage=, =gh-pr-review=) — pull-request reminders, approvals, merges, and line reviews
+- =gh-outbox= — pull-request comments posted only after decide approval
 - =orgctl= — declarative agent-team reconciler
 - =prsync= — pull-request to herdr tab reconciler
 - =quotapace= — project usage of rolling quota windows against a plan
-- =gh-nudge= CLIs (=gh-nudge=, =gh-slack=, =gh-approve=, =gh-merge=, =gh-codeowners=, =gh-throttle=, =gh-storage=) — =gh-pr-review= stays here temporarily in =devtools/gh-nudge/=
+- =slackwatch= — Slack reply delivery and decide-approved posting
 - Shared libraries (=github.com/chorong-sh/chorong/pkg/...= and =github.com/chorong-sh/chorong/decide=)
 
 * Agent workflow
@@ -92,17 +91,17 @@ Wave 1 and migrated Wave 2 tools and shared libraries have graduated from this r
 :END:
 
 [[https://herdr.dev/][herdr]] is the terminal multiplexer. One pane holds one coding
-agent. Core workflow tools (=agentbus=, =decide=, =prsync=, =orgctl=) now live in
-[[https://github.com/chorong-sh/chorong][chorong]], and the remaining Wave 2 companions stay here while incubating:
+agent. The core workflow tools live in
+[[https://github.com/chorong-sh/chorong][chorong]]:
 
 #+BEGIN_EXAMPLE
 herdr panes
     |
-    +-- agentbus    agents message each other (chorong)
-    +-- decide      you answer and approve (chorong)
+    +-- agentbus    agents message each other
+    +-- decide      you answer and approve
     +-- slackwatch  Slack replies in, approved drafts out
-    +-- prsync      one agent tab per open pull request (chorong)
-    +-- orgctl      the written description of the team (chorong)
+    +-- prsync      one agent tab per open pull request
+    +-- orgctl      the written description of the team
 #+END_EXAMPLE
 
 agentbus is the bus. It is not the user's approval. decide is the
@@ -124,7 +123,6 @@ tabs, names, and scheduled jobs. After a reboot, follow
 - *Git*.
 - *Bazel*, for ascii-art and repo-sync.
 - *Emacs*, for org-lint and the magit command.
-- *GitHub CLI (gh)*, for gh-pr-review and gh-outbox.
 - *Ansible*, for setup-dev.
 
 ** Versioning and releases
@@ -182,13 +180,6 @@ reviews and squash-merges the Release PR.
 diverging from =.release-please-manifest.json= (pass =FORCE=1= to
 override). Prefer the Release PR workflow so =CHANGELOG.md= and the
 manifest stay in sync.
-
-** gh-nudge commands
-
-=devtools/gh-nudge/cmd/= currently keeps =gh-pr-review=, which =make install=
-installs. The other =gh-nudge= commands (=gh-approve=, =gh-codeowners=,
-=gh-merge=, =gh-nudge=, =gh-slack=, =gh-storage=, and =gh-throttle=)
-moved to [[https://github.com/chorong-sh/chorong][chorong-sh/chorong]].
 
 ** ascii-art
 

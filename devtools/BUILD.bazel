@@ -12,8 +12,6 @@ _COMMAND_PACKAGES = [
     "//devtools/diskreclaim/cmd/diskreclaim",
     "//devtools/diskwatch/cmd/diskwatch",
     "//devtools/fork-keeper/cmd/fork-keeper",
-    "//devtools/gh-nudge/cmd/gh-pr-review",
-    "//devtools/gh-outbox/cmd/gh-outbox",
     "//devtools/healthsnap/cmd/healthsnap",
     "//devtools/installcheck/cmd/install-check",
     "//devtools/linters/cmd/agents-md-size",
@@ -28,7 +26,6 @@ _COMMAND_PACKAGES = [
     "//devtools/repo-sync/cmd/repo-sync",
     "//devtools/reviewpush/cmd/review-and-push-loop",
     "//devtools/secretwatch/cmd/secretwatch",
-    "//devtools/slackwatch/cmd/slackwatch",
 ]
 
 # Each command package exports main.go so //devtools/setup-dev/ansible:go_default_test
